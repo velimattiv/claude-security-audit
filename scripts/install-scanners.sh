@@ -8,6 +8,7 @@
 # Usage:
 #   scripts/install-scanners.sh              # install required set
 #   scripts/install-scanners.sh --check      # report current state
+#   scripts/install-scanners.sh --upgrade    # also replace versions older than the pins
 #   scripts/install-scanners.sh --with-optional
 #   scripts/install-scanners.sh --help
 #
@@ -25,20 +26,21 @@
 
 set -u
 
-REQUIRED_TOOLS="semgrep osv-scanner gitleaks trufflehog trivy hadolint"
-OPTIONAL_TOOLS="brakeman checkov kube-linter grype govulncheck psalm zizmor"
+REQUIRED_TOOLS="semgrep osv-scanner gitleaks trivy zizmor"
+OPTIONAL_TOOLS="trufflehog hadolint brakeman checkov kube-linter grype govulncheck psalm"
 
 # Version pins — update alongside release cadence. The GitHub API is
 # consulted at --check time to warn if a newer release has shipped.
-SEMGREP_VER="1.161.0"
-OSV_VER="2.3.8"
+SEMGREP_VER="1.190.0"
+OSV_VER="2.8.1"
 GITLEAKS_VER="8.30.1"
-TRUFFLEHOG_VER="3.95.5"
+TRUFFLEHOG_VER="3.101.0"
 # trivy 0.71.0 is the first release outside the GHSA-q3fv-x8vg-qqm4 range
 # (Helm-chart tar-bomb OOM in `trivy config`, affected < 0.71.0). Do not
 # downgrade below 0.71.0.
-TRIVY_VER="0.71.0"
-HADOLINT_VER="2.14.0"
+TRIVY_VER="0.77.0"
+HADOLINT_VER="2.17.0"
+ZIZMOR_VER="1.33.1"
 
 # --- logging helpers ---------------------------------------------------------
 log()  { printf "[install-scanners] %s\n" "$*"; }
@@ -92,12 +94,14 @@ install-scanners.sh — install the /security-audit scanner bundle
 Options:
   --check             Report which scanners are present; do not install.
                       Also compares pinned versions against latest releases.
-  --with-optional     Also print optional-scanner install hints.
+  --check-pins        Only that comparison. Exit 1 when a pin is behind.
+  --upgrade           Also replace installed scanners older than the pinned version.
+  --with-optional     Also install trufflehog and hadolint, and print hints for the rest.
   --help              Show this message.
   (no args)           Install the required scanner set.
 
-Required:  semgrep osv-scanner gitleaks trufflehog trivy hadolint
-Optional:  brakeman checkov kube-linter grype govulncheck psalm zizmor
+Required:  semgrep osv-scanner gitleaks trivy zizmor
+Optional:  trufflehog hadolint brakeman checkov kube-linter grype govulncheck psalm
 
 Environment:
   PREFIX        Install location (default /usr/local/bin or ~/.local/bin).
@@ -107,7 +111,7 @@ Environment:
                 scopes — only reads public release tags.
 
 Supported OS: macOS (Homebrew), Debian/Ubuntu (apt), Fedora (dnf), Arch (pacman).
-Requires Python 3.8+ (for semgrep). Windows: not supported; run
+Requires Python 3.11+ (for semgrep and zizmor). Windows: not supported; run
 inside WSL or scripts/run-audit-in-container.sh.
 
 See docs/V2-SCOPE.md and SECURITY.md for details. Every binary download
@@ -216,68 +220,109 @@ check_only() {
   check_stale_versions
 }
 
-# Best-effort compare pinned versions against latest GitHub release tags.
-# Non-fatal; only emits notes when a newer release is published upstream.
+# Compare the pins with the latest upstream releases. Returns 1 when a pin is
+# behind, so CI can say so; a lookup that fails is reported, never "current".
 check_stale_versions() {
-  if ! command -v curl >/dev/null 2>&1; then
-    return
-  fi
+  command -v curl >/dev/null 2>&1 || { echo "curl is missing: pins not checked"; return 0; }
   echo "Pinned versions vs. latest upstream releases:"
+  local tmp; tmp="$(mktemp -d)"
   _check_one() {
-    local name="$1" repo="$2" pinned="$3"
-    local api="https://api.github.com/repos/$repo/releases/latest"
-    # Authenticated requests raise the rate limit from 60/hr to
-    # 5000/hr. Respect GITHUB_TOKEN when set; fall back silently.
-    local auth_args=""
-    if [ -n "${GITHUB_TOKEN:-}" ]; then
-      auth_args="-H Authorization:Bearer ${GITHUB_TOKEN}"
-    fi
-    local latest
-    # shellcheck disable=SC2086
-    latest="$(curl -sSf --max-time 5 $auth_args "$api" 2>/dev/null | grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"v?[^"]+"' | head -1 | awk -F'"' '{print $4}' | sed 's/^v//')"
+    local name="$1" repo="$2" pinned="$3" latest
+    # An array, so the header stays one argument. As a plain string it was split
+    # at the space, which made every lookup with a token fail.
+    local auth=(-H "Accept: application/vnd.github+json")
+    [ -n "${GITHUB_TOKEN:-}" ] && auth+=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+    latest="$(curl -sSfL --max-time 10 "${auth[@]}" "https://api.github.com/repos/$repo/releases/latest" 2>/dev/null \
+      | grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"v?[^"]+"' | head -1 | awk -F'"' '{print $4}' | sed 's/^v//')"
     if [ -z "$latest" ]; then
-      printf "  %-14s pinned=%s  (upstream check skipped — network / rate-limit; set GITHUB_TOKEN to lift)\n" "$name" "$pinned"
-      return
-    fi
-    if [ "$latest" != "$pinned" ]; then
-      printf "  %-14s pinned=%s  latest=%s  (update installer?)\n" "$name" "$pinned" "$latest"
+      printf "  %-14s pinned=%s  (not checked: network or rate limit; GITHUB_TOKEN raises the limit)\n" "$name" "$pinned"
+    elif [ "$latest" != "$pinned" ]; then
+      printf "  %-14s pinned=%s  latest=%s  BEHIND\n" "$name" "$pinned" "$latest"
     else
       printf "  %-14s pinned=%s  current\n" "$name" "$pinned"
     fi
   }
-  _check_one osv-scanner google/osv-scanner "$OSV_VER"
-  _check_one gitleaks    gitleaks/gitleaks  "$GITLEAKS_VER"
-  _check_one trufflehog  trufflesecurity/trufflehog "$TRUFFLEHOG_VER"
-  _check_one trivy       aquasecurity/trivy "$TRIVY_VER"
-  _check_one hadolint    hadolint/hadolint  "$HADOLINT_VER"
+  _check_one semgrep     semgrep/semgrep            "$SEMGREP_VER"    > "$tmp/1" &
+  _check_one osv-scanner google/osv-scanner         "$OSV_VER"        > "$tmp/2" &
+  _check_one gitleaks    gitleaks/gitleaks          "$GITLEAKS_VER"   > "$tmp/3" &
+  _check_one trivy       aquasecurity/trivy         "$TRIVY_VER"      > "$tmp/4" &
+  _check_one zizmor      zizmorcore/zizmor          "$ZIZMOR_VER"     > "$tmp/5" &
+  _check_one trufflehog  trufflesecurity/trufflehog "$TRUFFLEHOG_VER" > "$tmp/6" &
+  _check_one hadolint    hadolint/hadolint          "$HADOLINT_VER"   > "$tmp/7" &
+  wait
+  cat "$tmp"/?
+  local behind=0; grep -q BEHIND "$tmp"/? && behind=1
+  rm -rf "$tmp"
+  return $behind
 }
 
 # --- install routines --------------------------------------------------------
 # Each install_<tool> returns 0 on success, non-zero otherwise.
 # Idempotent: if the tool is already installed, return 0 immediately.
 
+# The first x.y.z a tool prints about itself. Empty when it prints none.
+installed_version() {
+  case "$1" in
+    trufflehog) trufflehog --no-update --version 2>&1 ;;
+    gitleaks)   gitleaks version 2>&1 ;;
+    *)          "$1" --version 2>/dev/null ;;
+  esac | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1
+}
+
+# older_than A B: true when version A sorts before version B.
+older_than() {
+  [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | head -1)" = "$1" ]
+}
+
+# keep_installed TOOL PIN: true when the installed copy should be left alone.
+# An old copy is replaced only with --upgrade; otherwise it is named.
+keep_installed() {
+  command -v "$1" >/dev/null 2>&1 || return 1
+  local have; have="$(installed_version "$1")"
+  [ -n "$have" ] && older_than "$have" "$2" || return 0
+  if [ "${UPGRADE:-0}" = "1" ]; then
+    # Replace the copy that is actually used, or the new one could be shadowed.
+    local dir; dir="$(dirname "$(command -v "$1")")"
+    [ -w "$dir" ] && PREFIX="$dir"
+    log "Upgrading $1 $have -> $2"
+    return 1
+  fi
+  warn "$1 $have is older than the pinned $2. Run with --upgrade to replace it."
+  return 0
+}
+
 need_sudo() {
   if [ -n "${SUDO:-}" ]; then return; fi
   if [ "$(id -u)" = "0" ]; then SUDO=""; else SUDO="sudo"; fi
 }
 
-install_semgrep() {
-  command -v semgrep >/dev/null 2>&1 && return 0
-  log "Installing semgrep via pip..."
+# pip_tool NAME VERSION: install a Python-packaged scanner.
+pip_tool() {
+  log "Installing $1 $2 via pip..."
   if command -v pipx >/dev/null 2>&1; then
-    pipx install "semgrep==$SEMGREP_VER" && return 0
+    pipx install --force "$1==$2" && return 0
   fi
   if command -v pip3 >/dev/null 2>&1; then
-    pip3 install --user "semgrep==$SEMGREP_VER" 2>/dev/null \
-      || pip3 install --break-system-packages "semgrep==$SEMGREP_VER"
+    pip3 install --user --upgrade "$1==$2" 2>/dev/null \
+      || pip3 install --break-system-packages --upgrade "$1==$2"
     return $?
   fi
-  warn "semgrep: pip3 and pipx both missing; install Python first"
+  warn "$1: pip3 and pipx both missing; install Python first"
   return 1
 }
 
+install_semgrep() {
+  keep_installed semgrep "$SEMGREP_VER" && return 0
+  pip_tool semgrep "$SEMGREP_VER"
+}
+
+install_zizmor() {
+  keep_installed zizmor "$ZIZMOR_VER" && return 0
+  pip_tool zizmor "$ZIZMOR_VER"
+}
+
 install_osv_scanner() {
-  command -v osv-scanner >/dev/null 2>&1 && return 0
+  keep_installed osv-scanner "$OSV_VER" && return 0
   local prefix; prefix="$(resolve_prefix)"
   local v="$OSV_VER"
   local os="linux"; [ "$OS" = "macos" ] && os="darwin"
@@ -298,7 +343,7 @@ install_osv_scanner() {
 }
 
 install_gitleaks() {
-  command -v gitleaks >/dev/null 2>&1 && return 0
+  keep_installed gitleaks "$GITLEAKS_VER" && return 0
   local prefix; prefix="$(resolve_prefix)"
   local v="$GITLEAKS_VER"
   local os="linux"; [ "$OS" = "macos" ] && os="darwin"
@@ -317,7 +362,7 @@ install_gitleaks() {
 }
 
 install_trufflehog() {
-  command -v trufflehog >/dev/null 2>&1 && return 0
+  keep_installed trufflehog "$TRUFFLEHOG_VER" && return 0
   # v2.0.1 hardening: replaced the vendor curl|sh with a direct tarball
   # download + checksum verification. The upstream install.sh did the
   # same thing but through an unverified shell pipe.
@@ -338,7 +383,7 @@ install_trufflehog() {
 }
 
 install_trivy() {
-  command -v trivy >/dev/null 2>&1 && return 0
+  keep_installed trivy "$TRIVY_VER" && return 0
   local prefix; prefix="$(resolve_prefix)"
   if [ "$OS" = "macos" ] && command -v brew >/dev/null 2>&1; then
     brew install trivy && return 0
@@ -362,20 +407,17 @@ install_trivy() {
 }
 
 install_hadolint() {
-  command -v hadolint >/dev/null 2>&1 && return 0
+  keep_installed hadolint "$HADOLINT_VER" && return 0
   local prefix; prefix="$(resolve_prefix)"
-  [ "$ARCH" = "arm64" ] && {
-    warn "hadolint lacks official arm64 binary; skipping"
-    return 1
-  }
   local v="$HADOLINT_VER"
-  local os="Linux"; [ "$OS" = "macos" ] && os="Darwin"
-  local asset="hadolint-${os}-x86_64"
+  # 2.15+ renamed the release files (Linux -> linux, Darwin -> macos), added
+  # arm64, and moved the hashes into one checksums.sha256.
+  local os="linux"; [ "$OS" = "macos" ] && os="macos"
+  local arch_s="x86_64"; [ "$ARCH" = "arm64" ] && arch_s="arm64"
+  local asset="hadolint-${os}-${arch_s}"
   local base="https://github.com/hadolint/hadolint/releases/download/v${v}"
   local url="${base}/${asset}"
-  local checksums="${base}/hadolint-${os}-x86_64.sha256"
-  # hadolint publishes the sha256 in a separate small .sha256 file that
-  # contains only "<hash>  <name>". Reuse fetch_checksum_from_release.
+  local checksums="${base}/checksums.sha256"
   log "Installing hadolint v$v..."
   download_verified "$url" "$checksums" "$asset" "$prefix/hadolint" || return 1
   chmod +x "$prefix/hadolint"
@@ -392,8 +434,6 @@ install_optional_hints() {
   grype         (gate: Dockerfile)  https://github.com/anchore/grype/releases
   govulncheck   (gate: Go)          go install golang.org/x/vuln/cmd/govulncheck@latest
   psalm         (gate: PHP)         composer require --dev vimeo/psalm
-  zizmor        (gate: GHA)         cargo install zizmor  OR  binary from
-                                    github.com/zizmorcore/zizmor/releases
 HINTS
 }
 
@@ -409,7 +449,9 @@ install_all() {
   fi
   echo
   local failed=0
-  for tool in semgrep osv-scanner gitleaks trufflehog trivy hadolint; do
+  local list="$REQUIRED_TOOLS"
+  [ "${1:-}" = "--with-optional" ] && list="$list trufflehog hadolint"
+  for tool in $list; do
     local fn="install_$(echo "$tool" | tr '-' '_')"
     if $fn; then
       log "  $tool OK"
@@ -436,6 +478,8 @@ install_all() {
 case "${1:-}" in
   --help|-h)         usage; exit 0 ;;
   --check)           check_only; exit 0 ;;
+  --check-pins)      check_stale_versions; exit $? ;;
+  --upgrade)         UPGRADE=1; install_all; exit 0 ;;
   --with-optional)   install_all --with-optional; exit 0 ;;
   "")                install_all; exit 0 ;;
   *) usage; exit 1 ;;

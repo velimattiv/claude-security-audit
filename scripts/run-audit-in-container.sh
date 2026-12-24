@@ -3,8 +3,8 @@
 # /security-audit inside an ephemeral OCI container.
 #
 # SCOPE (read this before trusting the container):
-#   - INSIDE the container: the six scanner binaries (semgrep,
-#     osv-scanner, gitleaks, trufflehog, trivy, hadolint), Python
+#   - INSIDE the container: the scanner binaries (semgrep,
+#     osv-scanner, gitleaks, trivy, zizmor), Python
 #     jsonschema for validators, and the skill's instruction files
 #     (read-only copy for reference).
 #   - OUTSIDE the container (on the host): Claude Code, the skill's

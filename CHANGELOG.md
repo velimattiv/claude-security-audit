@@ -19,9 +19,22 @@ and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - TruffleHog could delete itself during an audit: it updates itself at startup,
   and a failed update removed the installed binary. Every call now passes
   `--no-update`, and a test checks that they do.
+- `install-scanners.sh` skipped any scanner that was already installed, however
+  old, so new pins never reached existing users. It now names old copies, and
+  `--upgrade` replaces them.
+- The check for newer scanner releases failed whenever `GITHUB_TOKEN` was set,
+  and reported that as a rate limit.
+- The scanner container installed a `jsonschema` that conflicts with Semgrep's.
 
 ### Changed
 
+- Dependencies updated to the latest releases of 2026-12-25: semgrep 1.190.0,
+  osv-scanner 2.8.1, trivy 0.77.0, trufflehog 3.101.0, hadolint 2.17.0, zizmor
+  1.33.1 (new), all GitHub Actions, and the container base (Debian 13). gitleaks
+  8.30.1 and jsonschema 4.26.0 were already current. CI tests Python 3.11 and
+  3.15, and warns when a scanner pin falls behind.
+- Scanner set: zizmor is now installed by default; trufflehog and hadolint are
+  optional (`--with-optional`).
 - Skill preflight warns loudly when multiple discovered installations have
   different versions (first discovered copy wins) and rejects incomplete
   bundles. `AUDIT_SKILL_DIR` selects an intentional copy.

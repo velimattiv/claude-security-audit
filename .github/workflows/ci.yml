@@ -18,14 +18,19 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # oldest version the scripts support, and the newest release
+        python: ["3.11", "3.15"]
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Set up Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python }}
 
       - name: Install validator dependencies
         run: |
@@ -144,6 +149,13 @@ jobs:
       - name: Validate install-snippet version pins
         run: |
           scripts/validate-install-pins.sh
+
+      - name: Scanner pins vs. latest releases (warns, never fails the build)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          scripts/install-scanners.sh --check-pins \
+            || echo "::warning::A scanner pin in scripts/install-scanners.sh is behind upstream."
 
       - name: Summary
         if: always()

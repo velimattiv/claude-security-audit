@@ -1,14 +1,14 @@
 # /security-audit — scanner-isolation image
 #
 # IMPORTANT SCOPE CLARIFICATION: this container isolates the **scanner
-# bundle** (semgrep, osv-scanner, gitleaks, trufflehog, trivy, hadolint)
+# bundle** (semgrep, osv-scanner, gitleaks, trivy, zizmor)
 # and the SARIF post-processing tooling. It does NOT run the full skill
 # orchestration — Claude Code runs on the host (or wherever you invoke
 # it), and sub-agents for deep-dive categories run in whatever runtime
 # Claude Code uses.
 #
 # What this container is good for:
-#   - You don't want six scanner binaries (plus their update channels,
+#   - You don't want the scanner binaries (plus their update channels,
 #     CVE databases, cached rules) installed globally on your host.
 #   - You want reproducible scanner versions: the image pins a known
 #     set and the wrapper builds from a checked-in Dockerfile.
@@ -29,9 +29,9 @@
 
 # Base image pinned to a specific digest — the skill's own cat-07
 # flags unpinned bases as CWE-829. Update the digest via:
-#   docker pull debian:bookworm-slim && docker inspect ...
+#   docker pull debian:trixie-slim && docker inspect ...
 # or from registry auth token + manifest HEAD (see scripts/README).
-FROM debian:bookworm-slim@sha256:96e378d7e6531ac9a15ad505478fcc2e69f371b10f5cdf87857c4b8188404716
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
 ARG DEBIAN_FRONTEND=noninteractive
 
@@ -71,13 +71,9 @@ ENV PATH="/home/audit/.local/bin:/usr/local/bin:${PATH}" \
 # /usr/local/bin — the audit user can't write there).
 RUN mkdir -p /home/audit/.local/bin && /usr/local/bin/install-scanners.sh
 
-# Install jsonschema so validate-findings.py runs with the full backend.
-# PEP 668 (externally-managed-environment) is enforced on Debian 12+'s
-# system Python, so plain `pip3 install --user` fails. We're in a
-# container — there's no system Python to protect — so override with
-# --break-system-packages, matching install-scanners.sh's fallback for
-# semgrep (lines 252-258 of that script).
-RUN pip3 install --user --break-system-packages jsonschema==4.22.0
+# validate-findings.py needs jsonschema. Semgrep brings a compatible version;
+# installing another one over it breaks Semgrep's own requirement.
+RUN python3 -c "import jsonschema"
 
 # Mount points — actual mounts come from the wrapper at run time.
 #
