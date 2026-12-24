@@ -376,6 +376,13 @@ class Slim(Case):
         self.assertIn("different kinds of flaws in different places", py("merge-findings.py"))
         got = rows("phase-07-findings-annexed.jsonl")
         self.assertEqual({r["id"]: r.get("also_cwe") for r in got}, {"read-1:0001": ["CWE-20"], "read-1:0003": None})
+        (CUR / "duplicates.json").unlink()
+        py("finish-audit.py")
+        self.assertIn("CWE-78, CWE-20", (CUR / "phase-07-report.md").read_text())
+        self.assertIn(["CWE-20"], [r["properties"].get("also_cwe") for r in load("findings.sarif")["runs"][0]["results"]])
+        out = json.loads(sh(sys.executable, LIB.parents[2] / "scripts/to-realvuln.py", CUR / "findings.json"))
+        self.assertEqual(sorted((r["path"], *r["extra"]["metadata"]["cwe"]) for r in out["results"]),
+                         [("app/api/admin.ts", "CWE-862"), ("worker/job.ts", "CWE-20"), ("worker/job.ts", "CWE-78")])
 
     def test_big_code_is_split_and_kept_together(self):
         for d in ("app/a", "app/b", "worker/c"):

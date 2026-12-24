@@ -82,7 +82,7 @@ def route(rows):
 def block(r):
     status = {"open": "known, still open", "reopened": "**back again**"}.get(r.get("run_status"), "new")
     x = [f"##### {r['title']}", "",
-         f"`{r['id']}` · **{severity(r)}** · {r.get('confidence')} · {r.get('cwe')} · {at(r)} · {status}", "", r["description"]]
+         f"`{r['id']}` · **{severity(r)}** · {r.get('confidence')} · {', '.join(cwes(r))} · {at(r)} · {status}", "", r["description"]]
     if r.get("first_seen_at") and r.get("run_status") != "new":
         x += ["", f"**First seen:** {str(r['first_seen_at'])[:10]}"]
     if r.get("attacked"):
@@ -258,8 +258,13 @@ def report(b, plan):
     return live
 
 
+def cwes(r):
+    """Its flaw type, then those of the reports joined into it."""
+    return [str(r.get("cwe")), *(r.get("also_cwe") or [])]
+
+
 def fixlist(b, plan):
-    keep = ("id", "fingerprint", "title", "description", "confidence", "category", "cwe", "partition", "file", "line", "run_status",
+    keep = ("id", "fingerprint", "title", "description", "confidence", "category", "cwe", "also_cwe", "partition", "file", "line", "run_status",
             "first_seen_at", "sibling_sites", "protected_by", "suggested_fix", "fix_confidence", "verification_probe", "attacked", "notes", "appendix")
     rows = [{"severity": severity(r), "decided": r not in b["open_questions"], **{k: r[k] for k in keep if r.get(k) is not None}}
             for r in sort(b["judgement"] + b["scanner"] + b["protected"] + b["open_questions"] + b["minor"])]
@@ -279,7 +284,7 @@ def sarif(b):
             "defaultConfiguration": {"level": LEVEL[s]},
             "properties": {"security-severity": SCORE[s], "tags": ["security", f"external/cwe/{str(r.get('cwe')).lower()}"]}})
         text = r["description"] + (f"\n\nSuggested fix: {r['suggested_fix']}" if r.get("suggested_fix") else "")
-        props = {k: r[k] for k in ("id", "category", "cwe", "confidence", "evidence_class", "run_status", "first_seen_at",
+        props = {k: r[k] for k in ("id", "category", "cwe", "also_cwe", "confidence", "evidence_class", "run_status", "first_seen_at",
                                    "skill_self_leak", "owasp_ids") if r.get(k)}
         results.append({
             "ruleId": rid, "level": LEVEL[s], "message": {"text": f"{r['title']}\n\n{text}\n\n[SA-{r['fingerprint']}]"},
