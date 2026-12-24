@@ -119,10 +119,28 @@ findings are in a fix PR within about an hour. The outputs serve that:
   involved changes. A finding that a run merely failed to see is not marked
   fixed.
 
-**No GitHub Security upload.** Alerts would live for about an hour, and an
-upload that is never refreshed goes stale (section 2). `findings.sarif` stays as
-a local file holding confirmed findings only, for anyone who wants to upload it;
-raw scanner results go to a separate file. The CI example stops uploading.
+**The closing question.** When confirmed findings remain, the audit ends by
+asking what to do with them:
+
+1. **Scope a security sprint now** (recommended when anything is HIGH or above).
+   Groups the findings into proposed PRs in fix order, for approval before any
+   code changes. The fix check runs on each PR.
+2. **Track in GitHub Security for later.** Uploads the confirmed findings only.
+3. **Do nothing.** The report and baseline are already saved.
+
+- Not asked when there are no confirmed findings, or in unattended runs, which
+  do nothing unless configured otherwise.
+- Option 2 appears only where code scanning is available and the user has
+  access. Before uploading, it shows the number of alerts and who can see them.
+- Choosing option 2 is remembered in the baseline. Later `update` and `full`
+  runs then offer to refresh that list, because an upload that is never
+  refreshed goes stale (section 2). A refresh always sends the complete open
+  list under one tool name and category, and drops a finding only when its fix
+  was confirmed.
+- Raw scanner results are never uploaded. `findings.sarif` holds confirmed
+  findings only.
+- Alert identity must survive line moves, and dismissals must be read back into
+  the baseline. Option 2 ships only once both are tested.
 
 **Optional outputs.** SBOM, KEV/EPSS and ASVS are off unless requested. Trivy's
 licence scan is removed from the audit.
@@ -204,14 +222,15 @@ deliverable check, coverage accounting, baseline history, and evidence classes.
 **Wave 0 — stop the noise.** Can ship alone as v2.7.
 - Only confirmed findings in `findings.sarif`; raw scanner results in a separate
   file; remove the licence scan and the upload step from the CI example.
+- The closing question, with options 1 and 3.
 - New model policy; untrusted-content rule; refused agents shown as gaps.
 - Update scanner pins.
 
 **Wave 1 — planner and unit review.** Unit planner, packets, reviewer and
 verifier prompts, merge script. The v2 path stays available.
 
-**Wave 2 — incremental.** Content-hash baseline, `update`, `diff`, and a GitHub
-Actions example.
+**Wave 2 — incremental.** Content-hash baseline, `update`, `diff`, a GitHub
+Actions example, and option 2 of the closing question.
 
 **Wave 3 — exposure and cross-unit.** Exposure sections, variant search,
 shared-control review, egress leads.
@@ -232,6 +251,7 @@ Run on the commit that run B audited, without giving v3 that report.
 | `update` cost | ≤ $20 for a typical week of changes |
 | Fix check | on run B's remediation PR, confirms real fixes and flags one deliberately broken fix |
 | Baseline | accepted findings are not raised again over 3 runs |
+| GitHub list | over 3 uploads: moved lines open no new alerts, dismissed alerts stay dismissed, confirmed fixes close |
 | Instruction weight | ≤ 100 KB, from about 300 KB |
 | Existing fixtures | no regression on Juice Shop hard expectations |
 
