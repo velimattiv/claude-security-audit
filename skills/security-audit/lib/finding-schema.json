@@ -414,6 +414,11 @@
       "type": "string",
       "description": "The grep/AST pattern actually run repo-wide to derive `sibling_sites`. Required whenever `sibling_sites` is present, INCLUDING when it is empty — an empty list with no pattern is an omission wearing a claim's clothes, which is the exact shape this field exists to prevent."
     },
+    "also_cwe": {
+      "type": "array",
+      "items": {"type": "string", "pattern": "^CWE-\\d+$"},
+      "description": "Other kinds of flaw that joined reports named at the same place. Written by merge-findings.py."
+    },
     "protected_by": {
       "type": [
         "string",

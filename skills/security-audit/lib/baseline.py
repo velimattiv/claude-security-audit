@@ -35,7 +35,7 @@ CONFIG_RX = re.compile(r"(^|/)(nginx|caddy|apache|httpd)[^/]*$|\.config\.\w+$|(^
                        r"^\.github/workflows/|\.(tf|bicep|bicepparam)$|(^|/)(k8s|helm|deploy)/", re.I)
 # What a later run needs. The committed copy leaves descriptions out.
 PRUNED = ("id", "fingerprint", "title", "severity", "severity_asserted", "severity_computed", "confidence", "evidence_class",
-          "category", "cwe", "file", "line", "partition", "first_seen_at", "severity_history", "lifecycle", "rule_family", "line_hash", "accepted_hash", "protected_by")
+          "category", "cwe", "file", "line", "partition", "first_seen_at", "severity_history", "lifecycle", "rule_family", "line_hash", "accepted_hash", "protected_by", "also_cwe")
 
 
 def pruned_path():

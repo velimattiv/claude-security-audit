@@ -21,6 +21,8 @@ model from start to finish.
 - **Decisions are remembered:** accepted, deferred and false positive.
   They are a log in the baseline, combined across clones. A pull request cannot
   dismiss its own findings: `diff` reads decisions from the commit it started from.
+- **Flaws behind a guardrail are kept** (`protected_by`): listed apart, remembered,
+  and checked again when the guardrail's file changes.
 - **Gaps are reported:** missing scanners, failed agents, unread areas, dependencies
   without a lockfile. An unread area stays due until someone reads it.
 - **An exposure review:** forgotten admin tools, source maps, default credentials,
@@ -61,8 +63,13 @@ model from start to finish.
 
 ### Changed
 
-- **Models are chosen per role** instead of the largest for everything. The defaults
-  come from a measured audit; `.claude-audit/config.json` overrides them.
+- **The review is built around a plain prompt.** On a benchmark application that
+  found more than the skill's own dozen agents, for a fraction of the cost. Sonnet
+  now reads everything twice (plainly, and function by function), Opus checks the
+  riskiest functions, the open questions and the serious findings, and specialists
+  run on large projects only. Projects up to 12,000 lines skip the inventory phases.
+- **Models and effort are chosen per role** instead of the largest for everything.
+  `.claude-audit/config.json` overrides them.
 - **`findings.sarif` holds confirmed findings only.** Before, it held every raw
   scanner result, which flooded one project's alert list. The CI example no longer
   uploads anything.

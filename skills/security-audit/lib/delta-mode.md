@@ -5,7 +5,7 @@ mode called `delta`; `mode: delta` now means `mode: update`.
 
 | Mode | Question | Agents | Saves a baseline |
 |---|---|---|---|
-| `update` | What changed since the last audit, and are the open findings there still open? | one per changed area, more for large changes | yes |
+| `update` | What changed since the last audit, and are the open findings there still open? | one per changed area, a plain reader for the changed files, and a second look at the risky ones | yes |
 | `diff` | Does this branch make anything worse? | one, plus one to attack serious findings | no |
 | `fix-check` | Does this branch really fix the findings it touches? | one | no |
 

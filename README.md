@@ -154,9 +154,11 @@ instructions are tested, the quality of its audits is not.
 | Profile the project, split it into areas, list every route and other entry point | the lead session |
 | Run the scanners and clean credentials out of their output | script |
 | Decide which agents read what, and estimate the cost | script |
-| Read the code. Areas that strangers or users can reach are read twice, by different agents | Opus and Sonnet agents |
+| Read all the code twice: with a plain prompt, and function by function | Sonnet agents, high effort |
+| Read across areas for access control, ownership, injection and lists (large projects) | Sonnet agents, high effort |
+| Read the riskiest functions again, and settle what was unclear | Opus agents |
 | Check scanner hits and close gaps | the lead session |
-| Try to disprove every serious finding | an Opus agent |
+| Try to disprove every serious finding | Opus agents |
 | Merge, compare with the last audit, rate, report, save the baseline | script |
 
 **Cost.** The first full audit of a 235,000-line application (excluding tests) took

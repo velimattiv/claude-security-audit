@@ -509,10 +509,10 @@ claim to spot-check, not a result.
 The skill has no benchmark score, and the setup it uses by default was measured once,
 on one codebase. See [BENCHMARKS.md](BENCHMARKS.md).
 
-### 35. The cost estimate rests on one run
+### 35. The cost estimate rests on a few runs
 
-It multiplies average costs per agent from that run and prints a wide range. It does
-not count the lead session, which was a real part of the bill.
+It scales the cost per agent between a 2,500-line and a 235,000-line project and prints
+a wide range. It does not count the lead session, which was a real part of the bill.
 
 ### 36. Models are planned, not verified
 

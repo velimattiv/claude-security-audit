@@ -355,6 +355,19 @@ Script names below are in `$SKILL_DIR/lib/`; call them with `python3` from the
 root of the audited repository. Details of the cheap modes:
 [lib/delta-mode.md](lib/delta-mode.md).
 
+### Size decides first
+
+After the preflight of §1 and §3.5, for `full` and `update`:
+
+```bash
+SKILL_DIR=$(cat .claude-audit/.skill-dir); [ -n "$SKILL_DIR" ] || { echo "ERROR: SKILL_DIR not resolved"; exit 1; }
+python3 "$SKILL_DIR/lib/prepare.py"     # update: add --update
+```
+
+SMALL on a full audit: follow [steps/small-project.md](steps/small-project.md)
+instead of the rest of this section, and skip the phase files. SMALL on an update:
+phases 0 to 3 are done, go on with step 2 below. LARGE: go on as written here.
+
 ### full
 
 1. Phases 0 to 3 as written in their files. In Phase 1 also set `review` and
@@ -366,8 +379,8 @@ root of the audited repository. Details of the cheap modes:
    range it prints, and go on without waiting.
 5. Start the `inventory` agents, then `inventory.py join`.
 6. Start the `deep-dive` and `config` agents.
-7. Judge the scanner hits, close gaps, have serious findings attacked
-   (Phase 5, steps 4 to 6).
+7. Judge the scanner hits, close gaps, have risky code checked and serious
+   findings attacked (Phase 5, steps 4 to 6).
 8. `merge-findings.py`, then `finish-audit.py` (Phases 7 and 8).
 9. End as §8 says.
 
@@ -422,12 +435,12 @@ general-purpose sub-agent primitive:
 If the harness has no writable general-purpose sub-agent, stop and say so. Do
 not write findings for categories no agent reviewed.
 
-- **Keep to the plan's models.** They come from a measured comparison: a top
-  model where strangers and users can reach the code and for the final attack on
-  serious findings, a mid-size model at high effort everywhere else. A second
-  reader found more than a bigger model did. Do not go below that, and do not
-  raise everything to the top model. The user can change roles in
-  `.claude-audit/config.json` under `models`.
+- **Keep to the plan's models.** They come from measured comparisons. A mid-size
+  model at high effort reads everything, twice and independently. The top model at
+  medium effort gets what is worth its price: the riskiest functions, what the
+  readers were unsure about, and the attempt to disprove serious findings. Do not
+  go below that, and do not raise everything to the top model. The user can change
+  roles in `.claude-audit/config.json` under `models`.
 - **At most 8 at a time.** Each writes only its own files, so none can overwrite
   another's.
 - **Do not repeat an agent's work** while it runs, and do not paste its files

@@ -40,23 +40,36 @@ python3 "$SKILL_DIR/lib/plan-agents.py" add --id gap-1 --areas web-api,jobs --ca
 What stays open goes into `extra-gaps.json`: `[{"what","why","areas"}]`. List in
 `areas` only those that must be reviewed again next time.
 
-**6. Have the serious findings attacked.** `merge-findings.py`, then
-`plan-agents.py disprove`, then start that agent. It did not write the findings
-and its task is to break them. Never judge that a serious finding is wrong
-yourself: that is this agent's work.
+**6. The second look.** `merge-findings.py`, then `plan-agents.py inspect`, then
+start the agents it names and join again. They read the riskiest functions, decide
+what the first readers could not, and try to break every serious finding. If that
+turns up new serious ones, run `inspect` and the join once more. Never judge that
+a serious finding is wrong yourself: that is these agents' work.
 
-**Which agents, and why these.** The plan copies the setup of the best measured
-run. Bundled agents, one per area for all categories, are cheap and find what
-depends on knowing the area. Separate agents for access control, record
-ownership, injection and list scoping find what a bundled reader skims over.
-Reading front-line code both ways, without either seeing the other's results,
-found serious flaws that one pass had missed.
+**Which agents, and why these.** In a measured comparison on a small application, a
+plain "find every flaw" prompt found more than a dozen specialised agents, at a
+twentieth of the price. So that is the core:
 
-The `sweep` agents go function by function instead of attack by attack
-(`deepdive/lens-weakness.md`). In a measured run on a small application the other
-agents overlooked plain mistakes, or saw them and argued them away because a
-control stood in front. `sweep-in-<n>.json` lists the functions, and
-`merge-findings.py` sends the agent back when one has no answer.
+| Agents | Read | Model |
+|---|---|---|
+| `read-<n>` | a chunk of up to 12,000 lines, with a plain prompt (`templates/reader.md`) | Sonnet, high |
+| `sweep-<n>` | the same chunk, function by function (`deepdive/lens-weakness.md`) | Sonnet, high |
+| `front<n>-*`, `back<n>-*` | access control, record ownership, injection and lists, across chunks | Sonnet, high |
+| `inspect-<n>` | the riskiest functions, open questions, combinations of findings | Opus, medium |
+| `disprove-<n>` | serious findings, to break them | Opus, medium |
+
+The specialists run on large projects only. On a small one they added nothing; that
+they help on a large one is an assumption, not a measurement.
+
+**A reader cannot pass on what it did not notice.** That is why a script, not a
+reader, chooses the risky functions. It looks for signs such as sign-in,
+permissions, payments, uploads, commands and raw queries, and prints how many did
+not fit. `merge-findings.py` checks that every function and every question got an
+answer, and names the agent to send back when one did not.
+
+**Joining reports.** Join two only when they are one mistake. The script refuses to
+join different kinds of flaw in different places, and keeps the other CWEs in
+`also_cwe` when they meet at one place.
 
 **Unsafe code behind a control** (`protected_by`) is never dropped. It has its own
 section in the report, stays in the baseline, is not uploaded, and is checked
@@ -111,7 +124,7 @@ them carry an explicit pointer:
 | Lens | File | Applied in |
 |---|---|---|
 | Availability / integrity with no confidentiality component | `lens-availability-integrity.md` | cat-01, cat-02, cat-08, cat-12 |
-| Every function, one by one | `lens-weakness.md` | the `sweep` agents, updates and diffs |
+| Every function, one by one | `lens-weakness.md` | the `sweep` and `inspect` agents, updates and diffs |
 | What is reachable that should not be | `lens-exposure.md` | areas with web traffic or deployment files, and the config agent |
 
 A lens is not a 13th category because its findings are not a new kind of

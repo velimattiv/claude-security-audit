@@ -1,7 +1,7 @@
 # Lens: every unit, one by one
 
-The other reviewers start from an attack and look for the code that allows it.
-That finds serious flaws and skips plain ones. This pass goes the other way:
+Another reader looks at the same code as a whole and follows the flows that matter.
+That finds serious flaws and passes over plain ones. This pass goes the other way:
 read every line of the files you were given, and at each function, handler and
 setting ask the questions below. Do not stop at the first flaw in a unit, and do
 not skip a unit because a neighbour looked the same.

@@ -119,10 +119,13 @@ class Case(unittest.TestCase):
                     p.with_suffix(".done").write_text("")
                 elif o.startswith("sweep-out"):
                     p.write_text(json.dumps({f["file"]: {str(n): "ok" for n, _ in f["units"]} for f in load(o.replace("out", "in"))}))
+                elif o.startswith("inspect-out"):
+                    asked = load(o.replace("out", "in"))
+                    p.write_text(json.dumps({f"{x['file']}:{x['line']}": "ok" for x in asked["functions"] + asked["unsure"]}))
                 elif o == "phase-06-config.json":
                     p.write_text('{"sections": {}, "findings": []}')
                 else:
-                    p.write_text("[]" if o.startswith("verdicts") else "")
+                    p.write_text("[]" if o.startswith(("verdicts", "unsure")) else "")
         by = {}
         for f in findings:
             sfx = f.pop("_sfx", "")
@@ -212,9 +215,9 @@ class Guarded(Case):
         self.prepare()
         py("baseline.py", "snapshot")
         py("plan-agents.py", "plan")
-        files = {f["file"]: f["units"] for n in (1, 2) for f in load(f"sweep-in-{n}.json")}
+        files = {f["file"]: f["units"] for f in load("sweep-in-1.json")}
         self.assertEqual(files["worker/job.ts"], [[1, "(top of the file)"], [1, "run"]])
-        self.assertNotIn("infra/Dockerfile", files)
+        self.assertIn("infra/Dockerfile", files)
         self.agents()
         out = load("sweep-out-1.json")
         first = next(iter(out))
@@ -251,23 +254,126 @@ class Guarded(Case):
         self.assertGreater(load("agent-plan.json")["estimate"]["usd_high"], 2 * small)
 
 
+class Slim(Case):
+    """Plain readers, the second look, and the small-project path."""
+
+    def small(self):
+        shutil.rmtree(CUR, ignore_errors=True)
+        CUR.mkdir(parents=True)
+        self.assertIn("SMALL", py("prepare.py"))
+        (CUR / "project-rules.md").write_text("Invoices are private to their owner.\n")
+        py("baseline.py", "snapshot")
+        py("plan-agents.py", "plan")
+
+    def read(self, *rows, n=1):
+        (CUR / f"phase-05-read-{n}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+        (CUR / f"phase-05-read-{n}.done").write_text("")
+
+    RAW = {"file": "./worker/job.ts", "line": 2, "cwe": "CWE-78", "severity": "HIGH", "title": "Shell command from a job name",
+           "description": "Whoever names a job runs commands.", "suggested_fix": "use execFile"}
+
+    def test_small_project_from_start_to_finish(self):
+        self.small()
+        self.assertEqual([a["id"] for a in load("agent-plan.json")["agents"]], ["read-1", "sweep-1"])
+        self.read(self.RAW)
+        self.agents()
+        py("merge-findings.py")
+        self.assertIn("inspect-1, disprove-1", py("plan-agents.py", "inspect"))
+        plan = {a["id"]: a for a in load("agent-plan.json")["agents"]}
+        self.assertEqual((plan["inspect-1"]["model"], plan["inspect-1"]["effort"]), ("opus", "medium"))
+        given = load("inspect-in-1.json")
+        self.assertIn("requireUser", [x["name"] for x in given["functions"]])
+        self.assertEqual([x["cwe"] for x in given["found"]], ["CWE-78"])
+        self.agents()
+        (CUR / "verdicts-1.json").write_text(json.dumps([{"id": "read-1:0001", "attacked": "confirmed", "why": "yes"}]))
+        py("merge-findings.py")
+        self.assertIn("nothing left to check", py("plan-agents.py", "inspect"))
+        py("finish-audit.py")
+        self.assertEqual([(r["id"], r["category"], r["partition"], r["attacked"]) for r in rows()],
+                         [("read-1:0001", "injection", "app", "confirmed")])
+        self.assertEqual(json.loads(Path(".claude-audit/baseline.json").read_text())["not_reviewed"], [])
+
+    def test_small_project_can_be_updated(self):
+        self.small()
+        self.agents()
+        py("merge-findings.py")
+        py("finish-audit.py")
+        self.commit()
+        with open("worker/job.ts", "a") as f:
+            f.write("export function login(password) { return exec(password) }\n")
+        shutil.rmtree(CUR)
+        CUR.mkdir()
+        py("prepare.py", "--update")
+        self.assertFalse((CUR / "partitions.json").exists())  # it comes from the baseline
+        (CUR / "project-rules.md").write_text("x\n")
+        py("baseline.py", "snapshot")
+        py("baseline.py", "changes", "--mode", "update")
+        py("plan-agents.py", "plan", "--mode", "update")
+        self.assertEqual([a["id"] for a in load("agent-plan.json")["agents"]], ["upd-app", "read-1"])
+
+    def test_large_project_is_left_to_the_phases(self):
+        Path("big.py").write_text("x = 1\n" * 13000)
+        CUR.mkdir(parents=True)
+        self.assertIn("LARGE", py("prepare.py"))
+        self.assertFalse((CUR / "partitions.json").exists())
+
+    def test_unread_code_and_unanswered_questions_are_gaps(self):
+        self.small()
+        self.agents(skip=["read-1"])
+        (CUR / "unsure-sweep-1.json").write_text(json.dumps([{"file": "app/api/admin.ts", "line": 2, "question": "who calls this?"}]))
+        self.assertIn("read-1", py("merge-findings.py", code=3))
+        py("merge-findings.py", "--final")
+        self.assertEqual(load("coverage-gaps.json")["areas"], ["app"])
+        py("plan-agents.py", "inspect")
+        self.assertEqual([x["question"] for x in load("inspect-in-1.json")["unsure"]], ["who calls this?"])
+        self.agents(skip=["read-1"])
+        (CUR / "inspect-out-1.json").write_text("{}")
+        self.assertIn("app/api/admin.ts:2", py("merge-findings.py", code=3))
+
+    def test_joining_keeps_the_kinds_of_flaw_apart(self):
+        self.small()
+        near, far = {**self.RAW, "cwe": "CWE-20"}, {**self.RAW, "cwe": "CWE-862", "file": "app/api/admin.ts"}
+        self.read(self.RAW, near, far)
+        self.agents()
+        (CUR / "duplicates.json").write_text(json.dumps([{"keep": "read-1:0001", "drop": ["read-1:0002", "read-1:0003"]}]))
+        self.assertIn("different kinds of flaws in different places", py("merge-findings.py"))
+        got = rows("phase-07-findings-annexed.jsonl")
+        self.assertEqual({r["id"]: r.get("also_cwe") for r in got}, {"read-1:0001": ["CWE-20"], "read-1:0003": None})
+
+    def test_big_code_is_split_and_kept_together(self):
+        for d in ("app/a", "app/b", "worker/c"):
+            Path(d).mkdir()
+            for n in range(3):
+                Path(d, f"m{n}.py").write_text("def f():\n    pass\n" * 1000 if n else "x = 1\n" * 5000)
+        self.prepare()
+        py("plan-agents.py", "plan")
+        chunks = [load(f"sweep-in-{n}.json") for n in range(1, 1 + len(list(CUR.glob("sweep-in-*.json"))))]
+        self.assertGreater(len(chunks), 3)
+        for c in chunks:
+            self.assertLessEqual(sum(f["lines"] for f in c), 12000)
+        files = [f["file"] for c in chunks for f in c]
+        self.assertEqual(len(files), len(set(files)))
+
+
 class Plan(Case):
     def test_full_plan_follows_the_measured_setup(self):
         self.prepare()
         out = py("plan-agents.py", "plan")
         ids = {a["id"]: a for a in load("agent-plan.json")["agents"]}
-        self.assertEqual(ids["all-web-api"]["model"], "opus")
-        self.assertEqual((ids["front1-idor"]["model"], ids["front1-idor"]["effort"], ids["front1-idor"]["suffix"]), ("sonnet", "high", ".s2"))
-        self.assertIn("back1-keys-network-tokens", ids)
-        self.assertIn("all-infra", ids)
+        for a in ("read-1", "sweep-1", "front1-idor"):
+            self.assertEqual((ids[a]["model"], ids[a]["effort"]), ("sonnet", "high"))
+        self.assertIn("back1-injection", ids)
         self.assertNotIn("privacy", ids)
-        self.assertNotIn("llm", ids["all-web-api"]["categories"])
+        self.assertNotIn("llm", ids["sweep-1"]["categories"])
+        reader = (CUR / "prompts/read-1.md").read_text()
+        self.assertIn("infra/Dockerfile", reader)
+        self.assertNotIn("{{", reader)
         self.assertIn("the invoice id comes from the query string", (CUR / "prompts/front1-idor.md").read_text())
         self.assertNotIn("query string", (CUR / "prompts/front1-auth.md").read_text())
         brief = (CUR / "brief.md").read_text()
         self.assertIn("Invoices are private to their owner", brief)
         self.assertNotIn("{{", brief)
-        self.assertRegex(out, r"agents, very roughly \$\d+ to \$\d+")
+        self.assertRegex(out, r"agents now, a few more to check the result, very roughly \$\d+ to \$\d+")
 
     def test_models_can_be_overridden(self):
         self.prepare()
@@ -393,7 +499,8 @@ class Update(Case):
         with open("worker/job.ts", "a") as f:
             f.write("// more\n")
         self.update()
-        self.assertEqual([a["areas"] for a in load("agent-plan.json")["agents"]], [["worker"]])
+        self.assertEqual([(a["id"], a["areas"]) for a in load("agent-plan.json")["agents"]],
+                         [("upd-worker", ["worker"]), ("read-1", ["worker"])])
         self.agents()
         self.known({"id": "worker:injection:0001", "status": "open", "evidence": "job.ts:2 still builds a shell string", "line": 2})
         self.finish()

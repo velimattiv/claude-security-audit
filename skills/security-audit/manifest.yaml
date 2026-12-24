@@ -300,6 +300,8 @@ phases:
       - path: .claude-audit/current/phase-04.done
     sub_agent_fan_out: none   # lib/run-scanners.py
 
+  # A small project (lib/prepare.py) follows steps/small-project.md. Scripts write
+  # the artifacts of phases 0 to 3, mostly empty, and the same files must exist.
   - id: 5
     name: Parallel Deep Dives
     step_file: steps/phase-05-deepdives.md
@@ -310,7 +312,7 @@ phases:
         # Every agent with its model, effort and planned files. merge-findings.py
         # turns each planned file that is missing into a coverage gap.
       - path_glob: .claude-audit/current/phase-05-*-*.jsonl
-        shape: per-category-per-partition
+        shape: per-category-per-partition, or phase-05-read-<n>, phase-05-sweep-<n>, phase-05-inspect-<n>
       - path: .claude-audit/current/phase-05-skipped.json
         # ALWAYS written. Shape: {"skipped": [...]} — an object wrapping
         # an array of {category, partition, reason} entries. Empty array

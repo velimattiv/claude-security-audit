@@ -216,3 +216,37 @@ def fingerprint(row, taken=()):
     while (fp := identity(row, text, n)) in taken:
         n += 1
     return fp
+
+
+# --- which files a reader gets -------------------------------------------------
+SMALL_LOC = 12000  # what one agent reads carefully
+NOT_SWEPT = re.compile(r"(^|/)(tests?|__tests__|specs?|fixtures|mocks?|node_modules|vendor|dist|build|generated)/|"
+                       r"(^|/)(test_[^/]*|tests|conftest)\.py$|[._-](test|spec)\.\w+$|\.(min|generated|pb|d)\.\w+$|Test\.(java|kt|cs)$", re.I)
+# Not source code, but flaws live there: templates, containers, settings, pipelines.
+ALSO_READ = re.compile(r"\.(html?|ejs|hbs|pug|jinja2?|j2|erb|haml|twig|ftlh?|jsp|cshtml|razor|tf|bicep|sh)$|(^|/)(Dockerfile|Containerfile)[^/]*$|"
+                       r"(^|/)(docker-)?compose[^/]*\.ya?ml$|^\.github/workflows/|(^|/)(application|settings|config|appsettings)[^/]*\."
+                       r"(ya?ml|json|toml|properties|ini|conf)$|(^|/)(nginx|caddy|apache|httpd)[^/]*$|(^|/)\.env[^/]*(example|sample)$", re.I)
+RISKY_FILE = re.compile(r"auth|session|permission|polic(y|ies)|guard|middleware|access|security|jwt|token|login|rbac|acl", re.I)
+
+
+def reviewable(path):
+    ext = load_sibling("validate-partition-coverage.py")._SOURCE_EXT
+    return not NOT_SWEPT.search(path) and (Path(path).suffix in ext or bool(ALSO_READ.search(path)))
+
+
+def is_risky_file(path):
+    """Code that other code relies on for its protection, judged by name."""
+    ext = load_sibling("validate-partition-coverage.py")._SOURCE_EXT
+    return Path(path).suffix in ext and bool(RISKY_FILE.search(path)) and not NOT_SWEPT.search(path)
+
+
+def count_lines(path):
+    try:
+        with open(path, "rb") as f:
+            return sum(1 for _ in f)
+    except OSError:
+        return 0
+
+
+def exact_now():
+    return datetime.now(timezone.utc).isoformat()

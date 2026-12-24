@@ -3,25 +3,25 @@
 
   plan-agents.py plan [--mode full|update] [--categories a,b] [--scope PATH] [--asvs]
   plan-agents.py add --id gap-1 --stage gaps --areas a,b --categories auth --task FILE
-  plan-agents.py disprove            one agent per ~12 serious findings
+  plan-agents.py inspect             after the join: check risky code and serious findings
   plan-agents.py show
 
 `plan` reads partitions.json and project-rules.md and writes agent-plan.json,
 brief.md and one prompt per agent.
 
-How areas are staffed follows the best run measured so far:
-  front-line  reachable by strangers, users or admins. One top-model agent per
-              area reads it for every category. Then four separate agents
-              (access control, record ownership, injection, list scoping) read
-              all front-line areas again, without seeing the first results.
-  background  other server code. The same four separate agents, plus one for
-              keys, network and tokens.
-  bundle      plugins, infrastructure, database, web pages. One agent each,
-              every category.
-  sweep       every function of the front-line and background code, one by one,
-              looking for plain mistakes instead of attacks. A script lists the
-              functions and merge-findings.py checks that none was skipped.
-The lead sets `review` on a partition; otherwise it is guessed and shown.
+Who reads what, and why (measured on one small and one large project):
+  read        a plain "find every flaw" prompt, one agent per ~12K lines. In the
+              measured comparison nothing else found as much for the money.
+  sweep       the same code function by function. A script lists the functions
+              and merge-findings.py checks that none was skipped. It finds plain
+              mistakes that the first reader passes over.
+  specialists access control, record ownership, injection and list scoping, across
+              areas. Only for large projects, where a flaw can sit between two
+              chunks. On a small one they added nothing.
+  inspect     a stronger model on what is worth its price: the riskiest functions
+              (chosen by a script, because a reader cannot pass on what it did not
+              notice), what the readers were unsure about, how flaws combine, and
+              an attempt to disprove every serious finding.
 """
 import argparse
 import json
@@ -32,29 +32,30 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from audit_common import (CUR, SKILL, Partitions, config, die, is_protected, load_sibling, norm_path, now, read_json,  # noqa: E402
-                          read_jsonl, repo_files, risk_score, write_json, write_text)
+from audit_common import (AUDIT, CUR, SKILL, SMALL_LOC, Partitions, config, count_lines, die, is_protected, norm_path,  # noqa: E402
+                          now, read_json, read_jsonl, repo_files, reviewable, risk_score, write_json, write_text)
 
 PLAN = CUR / "agent-plan.json"
 CATEGORIES = ["auth", "idor", "token_scope", "mitm", "crypto", "secret_sprawl", "deployment", "injection",
               "llm", "supply_chain", "agentic", "collection_scope"]
 SEPARATE = ["auth", "idor", "injection", "collection_scope"]
-MINOR = [c for c in CATEGORIES if c not in SEPARATE]
 
 # role -> model and effort. Override in .claude-audit/config.json: {"models": {"deep": {"model": "opus"}}}
 MODELS = {
-    "critical": {"model": "opus", "effort": None},    # front-line bundles, shared controls
-    "deep": {"model": "sonnet", "effort": "high"},    # every other deep dive
-    "inventory": {"model": "sonnet", "effort": None},
-    "verify": {"model": "opus", "effort": None},      # tries to disprove serious findings
+    "reader": {"model": "sonnet", "effort": "high"},     # plain reading, one chunk each
+    "functions": {"model": "sonnet", "effort": "high"},  # the same chunks, function by function
+    "deep": {"model": "sonnet", "effort": "high"},       # specialists, configuration, privacy
+    "inventory": {"model": "sonnet", "effort": "high"},
+    "critical": {"model": "opus", "effort": "medium"},   # risky code, shared controls, risky changes
+    "verify": {"model": "opus", "effort": "medium"},     # tries to disprove serious findings
 }
 # Dollars per agent at list price: (small, large). Large is a measured full audit of
 # about 235K lines, small one of 2.5K lines. Between them it grows with the lines the
 # agent is given. Two runs: good for an order of magnitude only.
-COST = {"critical": (1.1, 2.9), "deep": (0.4, 3.0), "inventory": (0.3, 1.0), "verify": (0.55, 2.2), "gap": (0.35, 1.7),
+COST = {"reader": (0.5, 3.0), "functions": (0.6, 3.0), "critical": (0.7, 2.9), "deep": (0.4, 3.0), "inventory": (0.3, 1.0), "verify": (0.55, 2.2), "gap": (0.35, 1.7),
         "config": (0.45, 2.0), "privacy": (0.45, 1.9)}
 AREA_FULL, REPO_FULL = 40000, 200000  # lines at which the large price is reached
-SWEEP_LOC, SWEEP_UNITS = 12000, 500
+CHUNK_UNITS = 500  # functions one agent answers for
 UNIT_RX = re.compile(
     r"^\s*(?:export\s+|default\s+|public\s+|private\s+|protected\s+|internal\s+|static\s+|final\s+|abstract\s+|override\s+|"
     r"suspend\s+|pub(?:\([^)]*\))?\s+|async\s+)*(?:"
@@ -63,9 +64,18 @@ UNIT_RX = re.compile(
     r"|(?:[\w$.]+\.)(?P<c>get|post|put|patch|delete|all|use|route|on|handle|command)\(\s*[\"'`/]"
     r"|(?:[\w<>\[\],.?]+\s+)?(?P<d>(?!if\b|for\b|while\b|switch\b|catch\b|return\b|else\b|with\b|new\b|throw\b)[A-Za-z_$][\w$]*)"
     r"\s*\([^;]*\)\s*(?::\s*[^={;]+|throws\s+[\w,. ]+)?\{\s*$)")
-NOT_SWEPT = re.compile(r"(^|/)(tests?|__tests__|specs?|fixtures|mocks?|node_modules|vendor|dist|build|generated)/|"
-                       r"(^|/)(test_[^/]*|tests|conftest)\.py$|[._-](test|spec)\.\w+$|\.(min|generated|pb|d)\.\w+$|Test\.(java|kt|cs)$", re.I)
 FRONT_LOC, BACK_LOC = 60000, 120000
+# What makes a function risky enough for a second look by the stronger model.
+RISKY = [re.compile(x, re.I) for x in (
+    r"passw|login|log_in|sign_?in|authenticat|credential|session|jwt|\botp\b|\bmfa\b|reset_?token",
+    r"permission|authori[sz]|\brole|is_?(admin|staff|owner)|\bacl\b|\bpolicy\b|can_?(access|view|edit)|forbidden",
+    r"payment|charge|refund|invoice|\bprice|balance|discount|\bfee\b|payout|amount",
+    r"upload|multipart|FileField|content.?disposition|extractall|unzip|send_?file",
+    r"\bexec\w*\(|\beval\(|spawn|system\(|subprocess|popen|pickle|deseriali|yaml\.load|unserialize|ObjectInputStream|ProcessBuilder",
+    r"\.raw\(|raw_?sql|execute\(|\$queryRaw|createNativeQuery|innerHTML|mark_safe|v-html|dangerouslySet|render_template_string",
+    r"encrypt|decrypt|\bhmac|signature|\bsecret|api_?key|random",
+    r"redirect|webhook|callback|urlopen|requests\.|fetch\(|axios|HttpClient|RestTemplate")]
+RISKY_LOC, RISKY_MAX = 4000, 4  # lines per agent, and agents
 
 BUNDLE_RX = re.compile(r"infra|deploy|ci\b|tooling|plugin|extension|client|front|web|app\b|ui\b|mobile|"
                        r"data|database|db\b|schema|migrat|drizzle|prisma", re.I)
@@ -141,10 +151,10 @@ class Plan:
         write_text(CUR / "prompts" / f"{aid}.md", "\n".join(lines).rstrip() + "\n")
 
     def save(self):
-        cost = sum(a["estimated_cost"] for a in self.doc["agents"])
+        cost = sum(a["estimated_cost"] for a in self.doc["agents"]) + (self.doc.get("later") or 0)
         self.doc["estimate"] = {"agents": len(self.doc["agents"]), "usd_low": round(cost * 0.7),
                                 "usd_high": round(cost * 1.6),
-                                "basis": "from two measured runs; the orchestrating session comes on top"}
+                                "basis": ("this includes the second look later; " if self.doc.get("later") else "") + "the orchestrating session comes on top"}
         write_json(PLAN, self.doc)
 
     def show(self):
@@ -153,15 +163,7 @@ class Plan:
             print(f"{a['stage']:<10} {a['id']:<34} {how:<20} {', '.join(a['areas'])[:48]} | "
                   f"{'all categories' if len(a['categories']) > 7 else ', '.join(a['categories'])}")
         e = self.doc["estimate"]
-        print(f"\n{e['agents']} agents, very roughly ${e['usd_low']} to ${e['usd_high']} ({e['basis']}).")
-
-
-def count_lines(path):
-    try:
-        with open(path, "rb") as f:
-            return sum(1 for _ in f)
-    except OSError:
-        return 0
+        print(f"\n{e['agents']} agents{' now, a few more to check the result' if self.doc.get('later') else ''}, very roughly ${e['usd_low']} to ${e['usd_high']} ({e['basis']}).")
 
 
 def units(path):
@@ -174,31 +176,54 @@ def units(path):
     return out
 
 
-def sweep(plan, P, parts, cats):
-    """One agent per ~12K lines reads every function. Large codebases use the cheaper model for background code."""
-    ext = tuple(load_sibling("validate-partition-coverage.py")._SOURCE_EXT)
-    wanted = {p["id"]: role for role, ps in parts for p in ps}
-    for f in CUR.glob("sweep-in-*.json"):
-        f.unlink()
-    groups = []
+def chunks(P, areas, only=None, scope=""):
+    """Files in groups one agent reads completely. Neighbours stay together, risky areas come first."""
+    order = {p["id"]: i for i, p in enumerate(sorted(areas, key=risk_score, reverse=True))}
+    rows = []
     for f in repo_files():
         area = P.of(f)
-        if not area or area["id"] not in wanted or not f.endswith(ext) or NOT_SWEPT.search(f):
+        if not area or area["id"] not in order or not reviewable(f) or only is not None and f not in only:
             continue
-        row = {"file": f, "area": area["id"], "lines": count_lines(f), "units": units(f)}
-        role = wanted[area["id"]]
-        g = next((g for g in groups if g["role"] == role and g["lines"] + row["lines"] <= SWEEP_LOC
-                  and g["units"] + len(row["units"]) <= SWEEP_UNITS), None)
-        if g is None:
-            g = {"role": role, "lines": 0, "units": 0, "files": []}
-            groups.append(g)
-        g["files"].append(row)
-        g["lines"] += row["lines"]
-        g["units"] += len(row["units"])
+        if scope and f != scope and not f.startswith(scope + "/"):
+            continue
+        rows.append({"file": f, "area": area["id"], "lines": count_lines(f), "units": units(f)})
+    rows.sort(key=lambda r: (order[r["area"]], os.path.dirname(r["file"]), r["file"]))
+    out, size, n = [], 0, 0
+    for r in rows:
+        if not out or size + r["lines"] > SMALL_LOC or n + len(r["units"]) > CHUNK_UNITS:
+            out.append([])
+            size = n = 0
+        out[-1].append(r)
+        size += r["lines"]
+        n += len(r["units"])
+    return out
+
+
+def readers(plan, P, areas, cats, only=None, scope="", sweep=True):
+    """Two independent readings of every chunk."""
+    for f in CUR.glob("sweep-in-*.json"):
+        f.unlink()
+    groups = chunks(P, areas, only, scope)
+    text = (SKILL / "templates/reader.md").read_text(encoding="utf-8")
+    everything = len(groups) == 1 and only is None and not scope
     for n, g in enumerate(groups, 1):
-        write_json(CUR / f"sweep-in-{n}.json", g["files"])
-        plan.add(f"sweep-{n}", "deep-dive", g["role"], sorted({f["area"] for f in g["files"]}), cats, f".w{n}", SWEEP_TASK.format(
-            n=n, skill=SKILL), outputs=[f"phase-05-sweep-{n}.jsonl", f"sweep-out-{n}.json"], lines=g["lines"])
+        lines, names = sum(f["lines"] for f in g), sorted({f["area"] for f in g})
+        what = "Your files:\n" + "\n".join(f"- {f['file']}" for f in g)
+        if everything:
+            what = "Your files are the whole repository, settings, templates and dependency lists included. Start with these:\n" + what[12:]
+        plan.add(f"read-{n}", "deep-dive", "reader", names, [], lines=lines,
+                 outputs=[f"phase-05-read-{n}.jsonl", f"unsure-read-{n}.json"])
+        prompt = text.replace("{{files}}", what)
+        for k, v in (("root", os.getcwd()), ("out", f"phase-05-read-{n}.jsonl"), ("unsure", f"unsure-read-{n}.json"),
+                     ("done", f"phase-05-read-{n}.done")):
+            prompt = prompt.replace("{{" + k + "}}", v)
+        write_text(CUR / "prompts" / f"read-{n}.md", prompt)
+        if sweep:
+            write_json(CUR / f"sweep-in-{n}.json", g)
+            plan.add(f"sweep-{n}", "deep-dive", "functions", names, cats, f".w{n}", SWEEP_TASK.format(n=n, skill=SKILL)
+                     + (SWEEP_KNOWN if everything else ""), lines=lines,
+                     outputs=[f"phase-05-sweep-{n}.jsonl", f"sweep-out-{n}.json", f"unsure-sweep-{n}.json"])
+    return groups
 
 
 def focus(parts, cats=None):
@@ -246,16 +271,14 @@ def plan_full(plan, P, parts, cats, a, profile):
     for s in (read_json(CUR / "phase-02-surface.json", {}) or {}).get("surfaces") or []:
         if s.get("category") in ("http", "graphql", "rpc", "websocket", "webhook") or s.get("layer") == "http":
             routes[s.get("partition")] = routes.get(s.get("partition"), 0) + 1
-    by = {"front-line": [], "background": [], "bundle": []}
+    by, small = {"front-line": [], "background": [], "bundle": []}, profile.get("size") == "small"
     for p in parts:
         kind, guessed = guess_review(p, routes)
         by[kind].append(p)
         if guessed:
             print(f"note: {p['id']} is treated as {kind}; set `review` in partitions.json to change that")
-        if p.get("loc", 0) > (BACK_LOC if kind == "background" else FRONT_LOC * 1.5):
-            print(f"warning: {p['id']} has {p['loc']} lines, more than one agent reads well. Split it by concern.")
-    separate = [c for c in SEPARATE if c in cats]
-    minor = [c for c in MINOR if c in cats]
+        if not small and p.get("loc", 0) > (BACK_LOC if kind == "background" else FRONT_LOC * 1.5):
+            print(f"warning: {p['id']} has {p['loc']} lines, more than one specialist reads well. Split it by concern.")
 
     for f in sorted(CUR.glob("lists-in-*.json")):
         n = f.stem.removeprefix("lists-in-")
@@ -265,29 +288,31 @@ def plan_full(plan, P, parts, cats, a, profile):
         plan.add("exits", "inventory", "inventory", [], [], outputs=["phase-02-sinks.json", "phase-02-credentials.json"],
                  task=EXITS_TASK.format(skill=SKILL))
 
-    for p in by["front-line"]:
-        plan.add(f"all-{p['id']}", "deep-dive", "critical", [p["id"]], cats, task=focus([p]))
-    for i, g in enumerate(pack(by["front-line"], FRONT_LOC), 1):
-        for c in separate:
-            plan.add(f"front{i}-{c}", "deep-dive", "deep", [p["id"] for p in g], [c], ".s2",
-                     "This is an independent second pass. Do not open existing phase-05 files.\n\n" + focus(g, [c]))
-    for i, g in enumerate(pack(by["background"], BACK_LOC), 1):
-        for c in separate:
-            plan.add(f"back{i}-{c}", "deep-dive", "deep", [p["id"] for p in g], [c], task=focus(g, [c]))
-        if minor:
-            plan.add(f"back{i}-keys-network-tokens", "deep-dive", "deep", [p["id"] for p in g], minor, task=focus(g, minor))
-    for p in by["bundle"]:
-        plan.add(f"all-{p['id']}", "deep-dive", "deep", [p["id"]], cats, task=focus([p]))
-
     if not a.categories:
-        sweep(plan, P, [("critical", by["front-line"]), ("deep", by["background"])], cats)
+        readers(plan, P, parts, cats, scope=plan.doc.get("scope") or "")
+    if not small or a.categories:
+        # web pages, plugins and infrastructure are read above; only server code gets specialists
+        extra = by["bundle"] if a.categories else []
+        for kind, areas, limit, suffix in (("front", by["front-line"] + extra, FRONT_LOC, ".s2"), ("back", by["background"], BACK_LOC, "")):
+            for i, g in enumerate(pack(areas, limit), 1):
+                for c in cats:
+                    if c in SEPARATE:
+                        plan.add(f"{kind}{i}-{c}", "deep-dive", "deep", [p["id"] for p in g], [c], suffix,
+                                 "Do not open existing phase-05 files: others read the same code.\n\n" + focus(g, [c]))
+                rest = [c for c in cats if c not in SEPARATE]
+                if a.categories and rest:
+                    plan.add(f"{kind}{i}-other", "deep-dive", "deep", [p["id"] for p in g], rest, suffix, focus(g, rest))
+    if not a.categories and (a.asvs or not small):
         plan.add("config", "config", "deep", [], [], outputs=["phase-06-config.json"], cost="config",
                  task=CONFIG_TASK.format(skill=SKILL) + (ASVS_TASK.format(skill=SKILL) if a.asvs else ""))
         if a.asvs:
             plan.doc["agents"][-1]["outputs"].append("phase-06-asvs.jsonl")
-        if (profile.get("pii") or {}).get("detected"):
-            plan.add("privacy", "config", "deep", [], [], outputs=["phase-06-linddun.jsonl"], cost="privacy",
-                     task=PRIVACY_TASK.format(skill=SKILL))
+    if not a.categories and not small and (profile.get("pii") or {}).get("detected"):
+        plan.add("privacy", "config", "deep", [], [], outputs=["phase-06-linddun.jsonl"], cost="privacy",
+                 task=PRIVACY_TASK.format(skill=SKILL))
+    if not a.categories:
+        total = sum(p.get("loc") or 0 for p in parts)
+        plan.doc["later"] = round(COST["critical"][0] * min(RISKY_MAX, 1 + total // 40000) + COST["verify"][0] * (2 + total // 25000), 2)
 
 
 def plan_update(plan, P, cats, a, profile):
@@ -315,12 +340,12 @@ def plan_update(plan, P, cats, a, profile):
             print(f"warning: area {pid} no longer exists; its open findings need a home")
             continue
         kind, _ = guess_review(p, {x: 1 for x in surf})
-        role = "critical" if kind == "front-line" else "deep"
+        role = "deep"  # the stronger model checks the result afterwards
         whole = pid in (ch.get("not_reviewed_last_time") or [])
         if len(files) >= 30 and kind != "bundle" or whole:
             for c in [c for c in SEPARATE if c in cats]:
                 plan.add(f"upd-{pid}-{c}", "deep-dive", "deep", [pid], [c], ".s2", focus([p], [c]), files=files)
-        if role == "deep" and not whole and len(files) <= 12:
+        if not whole and len(files) <= 12:
             small.append((p, files))
             continue
         plan.add(f"upd-{pid}", "deep-dive", role, [pid], cats, task=focus([p]), files=files)
@@ -332,6 +357,9 @@ def plan_update(plan, P, cats, a, profile):
         ids = [p["id"] for p, _ in group]
         plan.add("upd-" + ids[0] + (f"-and-{len(ids) - 1}-more" if len(ids) > 1 else ""), "deep-dive", "deep", ids, cats,
                  task=focus([p for p, _ in group]), files=[f for _, fs in group for f in fs])
+    new = {f for fs in by.values() for f in fs}
+    if new:  # a second reading that does not know what the first is looking for
+        readers(plan, P, [p for p in P.rows if p["id"] in by], cats, only=new, sweep=False)
     if ch.get("shared_controls"):
         areas = sorted({a for s in ch["shared_controls"] for a in s["used_by"]} & set(rows)) or P.ids()[:1]
         plan.add("shared-controls", "deep-dive", "critical", areas, [c for c in cats if c in ("auth", "idor", "token_scope",
@@ -352,14 +380,31 @@ def plan_update(plan, P, cats, a, profile):
         print("Nothing that needs a reviewer has changed.")
 
 
-SWEEP_TASK = """Task: read every function, one by one. Other reviewers look for attacks; you look for plain mistakes.
+SWEEP_TASK = """Task: read every function, one by one. Another agent reads the same code as a whole; you make sure nothing is passed over.
 Method: {skill}/steps/deepdive/lens-weakness.md. Do not open existing phase-05 files, and do not read the cat-*.md files.
 Input: .claude-audit/current/sweep-in-{n}.json, your files with the functions a script found: [line, name]. Read each file
 completely, line by line; "Search first" in the brief does not apply to you. The list can miss a function: cover it too.
 Write all findings to .claude-audit/current/phase-05-sweep-{n}.jsonl (then the .done file), each with the category and
 area it belongs to. One mistake per finding: two different mistakes in one function are two findings.
+Write .claude-audit/current/unsure-sweep-{n}.json: [{{"file", "line", "question"}}] for places you could not decide or where the
+answer depends on how several files work together, [] when there are none. A stronger model looks at those.
 Then write .claude-audit/current/sweep-out-{n}.json: {{"<file>": {{"<line>": "ok" or the finding ids there}}}} with an entry for
 every line number in the input. merge-findings.py checks that none is missing."""
+
+SWEEP_KNOWN = """
+Known findings that name no area, or a file outside your input, are yours to check as well."""
+
+INSPECT_TASK = """You are the second look, at the code where a mistake costs most. Other agents have read all of it already.
+Input: .claude-audit/current/inspect-in-{n}.json.
+1. `functions`: read each one with everything it calls and everything that calls it. Ask what a determined attacker would try:
+   access rules that hold in one place and not in another, checks that trust the caller, steps out of order, two requests at once.
+2. `unsure`: places the first readers could not decide. Decide them.
+3. `found`: what is already reported. Do not file those again. Look for what they missed, and for two of them, or one and a
+   design choice, that together give an attacker something serious.
+File only what is not in `found`, in .claude-audit/current/phase-05-inspect-{n}.jsonl (then the .done file), each with the
+category and area it belongs to. Method: {skill}/steps/deepdive/lens-weakness.md.
+Then write .claude-audit/current/inspect-out-{n}.json: {{"<file>:<line>": "ok" or the finding id}} with an entry for every item in
+`functions` and `unsure`."""
 
 LISTS_TASK = """Task: inventory the database reads that return rows, for list scoping.
 Input: .claude-audit/current/lists-in-{n}.json, candidates grouped by handler.
@@ -412,25 +457,82 @@ Do not soften a finding because it is hard to exploit; write the difficulty as a
 refuted because one path is safe. Write no phase-05 files. Reply with one line per finding."""
 
 
+def risky_units(P, scope="", only=None):
+    """The functions worth the stronger model, best first, and how many did not fit."""
+    keys = {k["path"] for k in (read_json(AUDIT / "cache/keystone-files.json", {}) or {}).get("keystone_files") or []}
+    todo = []
+    for g in chunks(P, [p for p in P.rows if p.get("depth") != "inventory-only"], only, scope):
+        for f in g:
+            text = Path(f["file"]).read_text(encoding="utf-8", errors="replace").splitlines()
+            starts = [n for n, _ in f["units"]] + [len(text) + 1]
+            for (n, name), end in zip(f["units"], starts[1:]):
+                body = "\n".join(text[n - 1:end - 1])
+                score = sum(bool(x.search(body)) for x in RISKY) + (2 if f["file"] in keys else 0)
+                if score >= 2 and end > n:
+                    todo.append({"file": f["file"], "line": n, "name": name, "lines": end - n, "score": score})
+    todo.sort(key=lambda u: (-u["score"], u["file"], u["line"]))
+    kept, size = [], 0
+    for u in todo:
+        if size + min(u["lines"], RISKY_LOC) > RISKY_LOC * RISKY_MAX:
+            break
+        kept.append(u)
+        size += u["lines"]
+    return kept, len(todo) - len(kept)
+
+
+def inspect(plan):
+    """Risky functions and open questions, once per audit."""
+    if any(a["stage"] == "inspect" for a in plan.doc["agents"]) or plan.doc["mode"] not in ("full", "update") or plan.doc.get("only_categories"):
+        return
+    rows, _ = read_jsonl(CUR / "phase-07-findings-annexed.jsonl")
+    P = Partitions()
+    ch = read_json(CUR / "changes.json", {}) if plan.doc["mode"] == "update" else None
+    kept, left = risky_units(P, plan.doc.get("scope") or "", None if ch is None else {*ch.get("changed", []), *ch.get("added", [])})
+    unsure = [x for f in sorted(CUR.glob("unsure-*.json")) for x in read_json(f, []) or []
+              if isinstance(x, dict) and x.get("file") and x.get("line")]
+    if left:
+        print(f"note: {left} more functions look risky and did not fit; the first readers did read them")
+    groups, size = [], 0
+    for u in sorted(kept, key=lambda u: (u["file"], u["line"])):
+        if not groups or size + u["lines"] > RISKY_LOC and len(groups) < RISKY_MAX:
+            groups.append([])
+            size = 0
+        groups[-1].append(u)
+        size += u["lines"]
+    if unsure and not groups:
+        groups = [[]]
+    found = [{k: r.get(k) for k in ("id", "severity", "file", "line", "cwe", "title", "protected_by") if r.get(k)} for r in rows
+             if r["category"] != "methodology" and r.get("attacked") != "refuted" and r["evidence_class"] != "heuristic_inventory"
+             and r["run_status"] != "closed"]
+    cats = active_categories(read_json(CUR / "phase-00-profile.json", required=True), [])[0]
+    for n, g in enumerate(groups, 1):
+        files = {u["file"] for u in g}
+        mine = [x for x in unsure if x["file"] in files] + ([x for x in unsure if not any(
+            x["file"] == u["file"] for h in groups for u in h)] if n == 1 else [])
+        write_json(CUR / f"inspect-in-{n}.json", {
+            "functions": [{k: u[k] for k in ("file", "line", "name")} for u in g], "unsure": mine, "found": found})
+        plan.add(f"inspect-{n}", "inspect", "critical", sorted({P.of(f)["id"] for f in files}), cats, f".i{n}",
+                 INSPECT_TASK.format(n=n, skill=SKILL), outputs=[f"phase-05-inspect-{n}.jsonl", f"inspect-out-{n}.json"],
+                 lines=sum(u["lines"] for u in g))
+
+
 def disprove(plan):
     rows, _ = read_jsonl(CUR / "phase-07-findings-annexed.jsonl") if (CUR / "phase-07-findings-annexed.jsonl").exists() else ([], [])
-    if not rows:
-        die("run merge-findings.py first")
-    done = {v.get("id") for f in CUR.glob("verdicts-*.json") for v in read_json(f, [])}
+    given = {r["id"] for f in CUR.glob("disprove-in-*.json") for r in read_json(f, [])}
+    done = {v.get("id") for f in CUR.glob("verdicts-*.json") for v in read_json(f, [])} | given
     floor = ("CRITICAL", "HIGH") if plan.doc.get("mode") in ("diff", "fix-check") else ("CRITICAL", "HIGH", "MEDIUM")
     todo = [r for r in rows if r["severity"] in floor and r.get("evidence_class") == "agent_judgement"
-            and r.get("run_status") == "new" and r.get("attacked") not in ("confirmed", "refuted", "partial") and r["id"] not in done
-            and not is_protected(r)]
+            and r.get("run_status") == "new" and r.get("attacked") not in ("confirmed", "refuted", "partial")
+            and not done & {r["id"], *(r.get("aliases") or [])} and not is_protected(r)]
     if not todo:
         print("No unchecked serious finding.")
-        return False
+        return
     first = 1 + len([a for a in plan.doc["agents"] if a["stage"] == "disprove"])
     for i in range(math.ceil(len(todo) / 12)):
         n = first + i
         write_json(CUR / f"disprove-in-{n}.json", todo[i * 12:(i + 1) * 12])
         plan.add(f"disprove-{n}", "disprove", "verify", [], [], outputs=[f"verdicts-{n}.json"],
                  task=DISPROVE_TASK.format(name=f"disprove-in-{n}.json", out=f"verdicts-{n}.json"))
-    return True
 
 
 def main():
@@ -448,7 +550,8 @@ def main():
     g.add_argument("--categories", required=True)
     g.add_argument("--role", choices=list(MODELS), default="deep")
     g.add_argument("--task", required=True, help="file with the project-specific task text")
-    sub.add_parser("disprove")
+    sub.add_parser("inspect", help="check risky code, open questions and serious findings")
+    sub.add_parser("disprove", help="only the serious findings")
     sub.add_parser("show")
     a = ap.parse_args()
 
@@ -494,8 +597,17 @@ def main():
             die(f"unknown area or category: {', '.join(sorted(unknown | (set(cats) - set(CATEGORIES))))}")
         plan.add(a.id, a.stage, a.role, areas, cats, "." + re.sub(r"[^a-z0-9]", "", a.id.lower()),
                  Path(a.task).read_text(encoding="utf-8"), cost="gap" if a.stage == "gaps" else None)
-    elif a.cmd == "disprove":
-        disprove(plan)
+    else:
+        if a.cmd != "show" and not (CUR / "phase-07-findings-annexed.jsonl").exists():
+            die("run merge-findings.py first")
+        plan.doc.pop("later", None)
+        before = len(plan.doc["agents"])
+        if a.cmd == "inspect":
+            inspect(plan)
+        if a.cmd != "show":
+            disprove(plan)
+            print("start these: " + ", ".join(x["id"] for x in plan.doc["agents"][before:]) if len(plan.doc["agents"]) > before
+                  else "nothing left to check")
     plan.save()
     plan.show()
     return 0

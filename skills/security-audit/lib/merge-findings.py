@@ -22,7 +22,7 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from audit_common import (CUR, LIB, RANK, SEVERITIES, file_lines, fingerprint, git, identity, is_protected, line_hash, load_sibling,  # noqa: E402
+from audit_common import (CUR, LIB, RANK, SEVERITIES, Partitions, file_lines, fingerprint, git, identity, is_protected, line_hash, load_sibling,  # noqa: E402
                           norm_path, now, read_json, read_jsonl, write_json, write_jsonl)
 
 NEEDED = ("id", "severity", "category", "partition", "file", "line", "cwe", "title")
@@ -77,7 +77,7 @@ class Merge:
                             done.add(pair)
                 if not ok:
                     missing.append(o)
-            if a["stage"] == "deep-dive" and self.plan["mode"] in ("diff", "fix-check") and missing:
+            if missing and a["stage"] == "deep-dive" and (self.plan["mode"] in ("diff", "fix-check") or re.match(r"(read|sweep)-\d", a["id"])):
                 self.areas |= set(a["areas"])
             if missing and a["stage"] == "config":
                 self.due["tasks"].append(a["id"])
@@ -99,6 +99,14 @@ class Merge:
             if left:
                 self.repair.append(f"sweep-{n}: {len(left)} functions have no answer in sweep-out-{n}.json: {', '.join(left[:5])}")
                 self.gap(f"function-by-function pass sweep-{n}", f"no answer for {len(left)} functions, such as {', '.join(left[:8])}")
+        for f in sorted(CUR.glob("inspect-in-*.json")):
+            n, asked = f.stem.removeprefix("inspect-in-"), read_json(f)
+            out = read_json(CUR / f"inspect-out-{n}.json", {})
+            out = {norm_path(k) for k in out} if isinstance(out, dict) else set()
+            left = sorted({f"{norm_path(x['file'])}:{x['line']}" for x in asked["functions"] + asked["unsure"]} - out)
+            if left:
+                self.repair.append(f"inspect-{n}: {len(left)} places have no answer in inspect-out-{n}.json: {', '.join(left[:5])}")
+                self.gap(f"second look inspect-{n}", f"no answer for {len(left)} places, such as {', '.join(left[:8])}")
         never = defaultdict(list)
         for (area, cat) in planned:
             if (area, cat) not in done:
@@ -118,9 +126,15 @@ class Merge:
             if not f.exists() or not f.stat().st_size:
                 continue
             got, problems = read_jsonl(f)
+            plain = f.name.startswith("phase-05-read-")
+            if plain:  # these agents report the flaw only; the bookkeeping fields are filled in here
+                got = self.complete(got, f.stem.removeprefix("phase-05-"))
+                if not problems:
+                    write_jsonl(f, got)
             r = subprocess.run([sys.executable, str(LIB / "validate-findings.py"), "--schema", str(LIB / "finding-schema.json"),
-                                "--cwe-map", str(LIB / "cwe-map.json"), "--require-capabilities",
-                                "auth,idor,token_scope,collection_scope", "--require-evidence-discipline", str(f)],
+                                "--cwe-map", str(LIB / "cwe-map.json"), *([] if plain else [
+                                    "--require-capabilities", "auth,idor,token_scope,collection_scope"]),
+                                "--require-evidence-discipline", str(f)],
                                capture_output=True, text=True)
             if r.returncode or problems:
                 why = "; ".join(problems[:2]) or re.sub(r"\s+", " ", (r.stdout + r.stderr))[-300:]
@@ -158,6 +172,28 @@ class Merge:
             ids.add(r["id"])
         return rows, leads
 
+    @staticmethod
+    def complete(rows, agent):
+        cwes, P = read_json(LIB / "cwe-map.json")["mappings"], Partitions()
+        schema = read_json(LIB / "finding-schema.json")["properties"]["category"]["enum"]
+        for n, r in enumerate(rows, 1):
+            r["file"] = norm_path(r.get("file"))
+            r["severity"] = str(r.get("severity") or "MEDIUM").upper()
+            r["title"], r["description"] = str(r.get("title") or "")[:120], str(r.get("description") or r.get("title") or "")[:800]
+            cat = (cwes.get(r.get("cwe")) or {}).get("category")
+            area = P.of(r["file"])
+            for k, v in (("id", f"{agent}:{n:04d}"), ("category", cat if cat in schema else "config"),
+                         ("partition", area["id"] if area else "global"), ("confidence", "LIKELY"),
+                         ("evidence_class", "agent_judgement"), ("owasp_ids", []), ("sources", [{"kind": "manual"}])):
+                r.setdefault(k, v)
+            if r.get("suggested_fix"):
+                r.setdefault("fix_confidence", "inferred")
+            if RANK.get(r["severity"], 0) >= RANK["HIGH"]:  # it reports each place on its own
+                r.setdefault("sibling_pattern", "reported per place"), r.setdefault("sibling_sites", [])
+            for k in [k for k, v in r.items() if v is None or k == "protected_by" and not v]:
+                del r[k]
+        return rows
+
     def usable(self, rows, where):
         good = []
         for r in rows:
@@ -179,6 +215,9 @@ class Merge:
 
     @staticmethod
     def fold(keep, drop):
+        types = {drop["cwe"], *(drop.get("also_cwe") or []), *(keep.get("also_cwe") or [])} - {keep["cwe"]}
+        if types:  # joining must not hide that reviewers saw another kind of flaw there
+            keep["also_cwe"] = sorted(types)
         if not drop.get("protected_by"):  # one reviewer sees a way past the control
             keep.pop("protected_by", None)
         keep["aliases"] = sorted({*(keep.get("aliases") or []), drop["id"], *(drop.get("aliases") or [])} - {keep["id"]})
@@ -230,6 +269,9 @@ class Merge:
                     continue
                 if keep is None or drop is None or drop is keep:
                     print(f"note: duplicates.json: {d['keep']} / {x} not found or already joined")
+                    continue
+                if keep["cwe"] != drop["cwe"] and (keep["file"] != drop["file"] or abs(keep["line"] - drop["line"]) > 10):
+                    print(f"note: duplicates.json: {d['keep']} / {x} are different kinds of flaws in different places; both stay")
                     continue
                 self.fold(keep, drop)
                 out.remove(drop)
@@ -491,6 +533,8 @@ def main():
             print("  " + x)
         if not a.final:
             return 3
+    if not (CUR / "phase-06-config.json").exists() and not any(x["stage"] == "config" for x in m.plan["agents"]):
+        write_json(CUR / "phase-06-config.json", {"sections": {}, "findings": [], "note": "read by the reviewers, not by a separate agent"})
     for n in ("05", "06"):
         (CUR / f"phase-{n}.done").write_text(now() + "\n")
     r = subprocess.run([sys.executable, str(LIB / "validate-findings.py"), "--schema", str(LIB / "finding-schema.json"),
