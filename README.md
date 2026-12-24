@@ -327,32 +327,30 @@ permissions; use the isolated-container deployment for unattended runs.
 
 Deliverables land in the output directory (default
 `docs/security-audit-output/`): the human `security-audit-report.md`,
-`findings.sarif`, `findings.cyclonedx.json`, and the pruned
+`findings.json`, `findings.sarif`, and the pruned
 `security-audit-baseline.json`. On first run the skill asks where to write
-them (or pass `output: <dir>`); the choice is remembered for `mode: delta` /
-`mode: report`. See `skills/security-audit/lib/output-routing.md`.
+them (or pass `output: <dir>`); the choice is remembered for later runs. See `skills/security-audit/lib/output-routing.md`.
 
 ## CI integration
 
-See `docs/ci-examples/github-actions/security-audit.yml` for the existing
-Claude Code example: it runs on push / PR / nightly, uploads SARIF to the
-Security tab, and fails the PR on CRITICAL findings. A Copilot-hosted GitHub
-Actions path is not yet integration-validated; local Copilot E2E uses
-`scripts/run-e2e-test.sh --harness copilot`.
+`docs/ci-examples/github-actions/security-audit.yml` is an example for Claude Code:
+`diff` on pull requests, failing on a new HIGH or CRITICAL finding, and a weekly
+`update`. It uploads nothing to GitHub Security. It has not run on a live repository
+yet. There is no example for Copilot.
 
 ## Runtime state
 
 The skill writes its working state under `.claude-audit/` at the project
 root. Add `.claude-audit/` to the project's `.gitignore` (the skill will
-offer to do this on first run). The baseline for delta mode is stored in
+offer to do this on first run). The baseline is stored in
 two places: the pruned `docs/security-audit-output/security-audit-baseline.json`
 (checked in) and the full `.claude-audit/baseline.json` (gitignored).
 
 ## Troubleshooting
 
 See `docs/TROUBLESHOOTING.md` for common issues (scanner install,
-network-blocked vuln DB, semgrep auto-vs-explicit rulesets, delta-mode
-staleness, SARIF upload rejection).
+network-blocked vuln DB, semgrep auto-vs-explicit rulesets, incremental
+modes, SARIF upload rejection).
 
 ## Licensing & attribution
 

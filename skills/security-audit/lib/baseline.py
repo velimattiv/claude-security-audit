@@ -170,7 +170,7 @@ def changes(mode, base_ref):
         delta = tuple([f for f in x if not own_output(f)] for x in delta)
         named = [f for x in delta for f in x if f not in fresh]
         patch = git("diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--unified=10", mb, "--",
-                    *[f":(literal){f}" for f in named]) if named else ""
+                    *([f":(literal){f}" for f in named] if len(named) < 1000 else ["."])) if named else ""
         if patch is None:
             die("git could not produce the diff")
         for f in fresh:
