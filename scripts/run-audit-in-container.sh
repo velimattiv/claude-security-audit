@@ -196,7 +196,8 @@ mkdir -p "$ARTIFACT_DIR/current/phase-04-scanners"
   --cap-drop=ALL \
   --read-only \
   --tmpfs /tmp:rw,size=512m,mode=1777 \
-  --tmpfs /home/audit/.cache:rw,size=512m,mode=0700 \
+  --tmpfs /home/audit/.cache:rw,size=512m,mode=1777 \
+  --tmpfs /home/audit/.semgrep:rw,size=64m,mode=1777 \
   -v "$REPO_ROOT":/target:ro,Z \
   -v "$ARTIFACT_DIR":/target/.claude-audit:rw,Z \
   $RULES_MOUNT \

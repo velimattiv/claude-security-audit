@@ -55,6 +55,8 @@ model from start to finish.
   as a second skill (#48). Backups now go to `skill-backups/` beside it.
 - Psalm and Checkov could run the audited project's own code. Psalm now runs on
   request only, and Checkov is held back when the project's configuration loads code.
+- Semgrep could not start in the scanner container, and Trivy fell back to old checks:
+  their folders were not writable.
 - An acceptance with a plain date as its expiry crashed the severity gate.
 
 ### Changed
