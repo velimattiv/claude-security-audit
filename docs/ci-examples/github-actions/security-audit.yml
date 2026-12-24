@@ -1,129 +1,81 @@
-# Claude Code reference workflow: run /security-audit on every push +
-# PR + nightly, upload SARIF to the Security tab, fail the PR on CRITICAL
-# findings.
+# Claude Code reference workflow for /security-audit.
 #
-# This is not a Copilot-hosted workflow. Local Copilot support is exercised via
-# scripts/run-e2e-test.sh --harness copilot; hosted-runner authentication and
-# token scope are still unvalidated.
+#   Pull request   mode: diff     one or two agents; fails on a new HIGH or CRITICAL
+#   Weekly         mode: update   reviews what changed since the last audit
+#   By hand        your choice    run the first full audit locally, not here
 #
-# Place this at .github/workflows/security-audit.yml in your repo.
+# Every run costs model tokens. A full audit of a large codebase cost about $67.
 #
-# Prerequisites:
-#   - Claude Code CLI available in the runner (see claude.ai/code).
-#   - ANTHROPIC_API_KEY secret configured in the repo.
-#   - `security-events: write` permission on the GITHUB_TOKEN so the
-#     workflow can upload SARIF to the Security tab.
+# Not tested on a live repository yet. Read it before you use it.
 #
-# Output dir: this sample assumes the default `docs/security-audit-output/`.
-# If you pass `output: <dir>` to the skill, update the paths below to match
-# (or set OUT below and use "$OUT" throughout).
+# Needs: the secret ANTHROPIC_API_KEY, and a committed
+# docs/security-audit-output/security-audit-baseline.json from a first full audit.
+#
+# Pull requests from forks get no secrets, so the job skips them. Do not switch to
+# pull_request_target: that would hand your key to code nobody has reviewed.
 
-name: /security-audit
+name: security-audit
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
   schedule:
-    - cron: '0 4 * * *'   # nightly 04:00 UTC
+    - cron: '0 4 * * 1'
   workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [update, full]
+        default: update
 
 permissions:
   contents: read
-  security-events: write    # Required for SARIF upload
-  pull-requests: write      # Optional: for PR-comment summaries
+
+concurrency:
+  group: security-audit-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  security-audit:
+  audit:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-
+    timeout-minutes: 90
     steps:
-      - name: Checkout (full history for gitleaks)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          fetch-depth: 0
+          fetch-depth: 0              # git history for gitleaks and the diff base
+          persist-credentials: false  # the agents need no write access
 
-      - name: Install scanner bundle
+      - name: Install the skill, the scanners and Claude Code
         run: |
-          git clone https://github.com/velimattiv/claude-security-audit.git /tmp/csa
-          /tmp/csa/scripts/install-scanners.sh
-
-      - name: Install skill into runner
-        run: |
-          mkdir -p .claude/skills
-          cp -r /tmp/csa/skills/security-audit .claude/skills/
-
-      - name: Install Claude Code CLI
-        run: |
+          git clone --depth 1 --branch v3.0.0 https://github.com/velimattiv/claude-security-audit.git "$RUNNER_TEMP/csa"
+          bash "$RUNNER_TEMP/csa/scripts/install-skill.sh" --harness claude
+          bash "$RUNNER_TEMP/csa/scripts/install-scanners.sh"
           curl -fsSL https://claude.ai/install.sh | bash
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Run security audit
+      - name: Audit
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          AUDIT_NONINTERACTIVE: '1'
+          MODE: >-
+            ${{ github.event_name == 'pull_request' && format('diff base: origin/{0}', github.base_ref) || format('{0}', inputs.mode || 'update') }}
         run: |
-          # On PRs, use delta mode if a baseline exists; else full.
-          # Default output dir is docs/security-audit-output/; the pre-v2.1
-          # legacy path docs/security-audit-baseline.json is also accepted.
-          if [ "${{ github.event_name }}" = "pull_request" ] && \
-             { [ -f docs/security-audit-output/security-audit-baseline.json ] || \
-               [ -f docs/security-audit-baseline.json ]; }; then
-            MODE="delta"
-          else
-            MODE="full"
+          claude -p "/security-audit mode: $MODE" --dangerously-skip-permissions
+
+      # The scripts decide, not the model: a run that did not finish fails too.
+      - name: Result
+        run: |
+          test -f .claude-audit/current/phase-07.done || { echo "::error::The audit did not finish."; exit 1; }
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            python3 "$HOME/.claude/skills/security-audit/lib/finish-audit.py" --fail-on HIGH
           fi
-          claude --skill security-audit "/security-audit mode: $MODE"
 
-      - name: Upload SARIF to GitHub Security tab
-        # Deliverable copy (default output dir); .claude-audit/current/ holds
-        # the canonical copy too if you use a non-default output dir.
-        if: always() && hashFiles('docs/security-audit-output/findings.sarif') != ''
-        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
-        with:
-          sarif_file: docs/security-audit-output/findings.sarif
-          category: security-audit
-
-      - name: Upload audit artifacts
+      # Anyone who can read the repository can download this. On a public
+      # repository, remove the step: the report describes open flaws.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: security-audit-${{ github.run_id }}
-          path: |
-            docs/security-audit-output/
-            .claude-audit/current/phase-07-report.md
+          path: docs/security-audit-output/
           retention-days: 30
-          if-no-files-found: warn
-
-      - name: Fail PR on CRITICAL findings
-        if: github.event_name == 'pull_request'
-        run: |
-          SARIF=docs/security-audit-output/findings.sarif
-          if [ ! -f "$SARIF" ]; then
-            echo "No SARIF — nothing to evaluate."
-            exit 0
-          fi
-          crit=$(jq '[.runs[].results[] | select(.properties."security-severity" == "9.0")] | length' \
-                 "$SARIF")
-          echo "CRITICAL findings: $crit"
-          if [ "$crit" -gt 0 ]; then
-            echo "::error::$crit CRITICAL finding(s) — failing PR."
-            exit 1
-          fi
-
-      - name: Commit updated baseline (push only)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: |
-          BASELINE=docs/security-audit-output/security-audit-baseline.json
-          if [ -f "$BASELINE" ]; then
-            git config user.name "security-audit-bot"
-            git config user.email "security-audit-bot@users.noreply.github.com"
-            git add "$BASELINE"
-            if ! git diff --cached --quiet; then
-              git commit -m "chore(security-audit): refresh baseline
-
-[skip ci]"
-              git push
-            fi
-          fi

@@ -107,6 +107,21 @@ For each partition, compute:
 | `frameworks` | frameworks from Phase 0 whose `evidence` file lives under this partition |
 | `container_boundary` | true if `Dockerfile` at partition root |
 
+## 1.2b — Aim the reviewers (v3)
+
+Set two more fields on each full-depth partition. `lib/plan-agents.py` uses them.
+
+- **`review`**: `front-line` for code that strangers, users or admins reach
+  directly; `background` for other server code (jobs, domain logic, shared
+  libraries); `bundle` for plugins, infrastructure, database schema and web
+  pages. Front-line code is read twice, by different agents, so size those areas
+  at 10,000 to 20,000 lines. Background areas can be larger.
+- **`focus`**: 3 to 8 places worth looking, naming real files and flows of this
+  project. A list, or an object of category to list. Good: "the CSV export builds
+  its query in lib/report/query.ts from three request fields". Useless: "check
+  for SQL injection". Take them from Phase 0, the routes, the git log and what
+  makes this project unusual. This is the most valuable thing you write.
+
 ## 1.3 — Risk Scoring (0-9)
 
 Compute three sub-scores, sum to 0-9:

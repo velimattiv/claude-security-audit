@@ -169,23 +169,21 @@ finding breaks validation. If `gh api` / GitHub Action upload errors:
    to spot any malformed rows.
 2. File an issue with the offending row — we'll fix the emitter.
 
-## Delta mode
+## Incremental modes
 
-### "Baseline >90 days old — falling back to full"
+- **"new source files belong to no area"**: add them to `paths_included` of an area
+  in `.claude-audit/current/partitions.json` and run `baseline.py changes` again.
+- **"the baseline has no file hashes and its commit is not in this clone"**: a v2
+  baseline and a shallow clone. Fetch the full history, or run a full audit.
+- **"no baseline is written: a serious finding was lowered"**: record why, with
+  `baseline.py decide`, or let the verifying agent give its reason. Do not delete
+  the old baseline to make the message go away.
+- **"no common history with origin/main"** in CI: check out with `fetch-depth: 0`.
 
-Rule of thumb: re-run a full audit quarterly. The 90-day floor is
-conservative because OSV / gitleaks rule updates land continuously and
-would be skipped in delta. Override:
+## The audit stopped in the middle
 
-```bash
-/security-audit mode: delta --force-stale-baseline
-```
-
-### "Baseline git_head unreachable from HEAD"
-
-Your baseline was created on a commit that's no longer in your local
-history (e.g., after a rebase or a shallow pull). Re-run full mode; the
-new baseline supersedes the old.
+Everything is on disk. Ask to continue: agents whose files exist are not started
+again, and `merge-findings.py` names what is missing.
 
 ## Reporting bugs
 

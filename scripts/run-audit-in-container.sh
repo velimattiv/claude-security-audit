@@ -160,16 +160,18 @@ case "$CMD" in
           SAST_CFG="--config ${AUDIT_SAST_RULES}"
           RULES_MOUNT="-v ${AUDIT_SAST_RULES}:${AUDIT_SAST_RULES}:ro,Z"
         else
-          SAST_CFG="--config p/security-audit --config p/owasp-top-ten"
+          SAST_CFG="--config p/security-audit --config p/owasp-top-ten --config p/jwt"
         fi
         INNER="semgrep scan ${SAST_CFG} --sarif -o /target/.claude-audit/current/phase-04-scanners/semgrep.sarif --metrics=off --timeout 600$EXTRA_JOINED /target" ;;
       osv-scanner) INNER="osv-scanner scan --recursive --format sarif --output /target/.claude-audit/current/phase-04-scanners/osv.sarif$EXTRA_JOINED /target" ;;
-      gitleaks)   INNER="gitleaks detect --no-git --source /target --report-format sarif --report-path /target/.claude-audit/current/phase-04-scanners/gitleaks.sarif$EXTRA_JOINED" ;;
+      gitleaks)   INNER="gitleaks detect --no-git --source /target --exit-code 0 --report-format sarif --report-path /target/.claude-audit/current/phase-04-scanners/gitleaks.sarif$EXTRA_JOINED" ;;
+      gitleaks-history) INNER="GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=/target gitleaks git /target --exit-code 0 --report-format sarif --report-path /target/.claude-audit/current/phase-04-scanners/gitleaks-history.sarif$EXTRA_JOINED" ;;
+      zizmor)     INNER="zizmor --offline --no-progress --min-severity medium --min-confidence medium --format sarif$EXTRA_JOINED /target > /target/.claude-audit/current/phase-04-scanners/zizmor.sarif" ;;
       trufflehog) INNER="trufflehog --no-update git file:///target --json --results=verified$EXTRA_JOINED > /target/.claude-audit/current/phase-04-scanners/trufflehog.jsonl" ;;
-      trivy)      INNER="trivy fs --scanners vuln,secret,misconfig --format sarif --output /target/.claude-audit/current/phase-04-scanners/trivy.sarif$EXTRA_JOINED /target" ;;
+      trivy)      INNER="trivy fs --scanners misconfig --format sarif --output /target/.claude-audit/current/phase-04-scanners/trivy.sarif$EXTRA_JOINED /target" ;;
       hadolint)   INNER="find /target -name Dockerfile -not -path '*/node_modules/*' | xargs -I {} hadolint --format sarif$EXTRA_JOINED {}" ;;
       "")
-        echo "ERROR: 'scan' needs a scanner name: semgrep | osv-scanner | gitleaks | trufflehog | trivy | hadolint" >&2
+        echo "ERROR: 'scan' needs a scanner name: semgrep | osv-scanner | gitleaks | gitleaks-history | trivy | zizmor | trufflehog | hadolint" >&2
         exit 1 ;;
       *)
         echo "ERROR: unknown scanner '$SCANNER'" >&2

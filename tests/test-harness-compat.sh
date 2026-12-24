@@ -53,16 +53,17 @@ ok "Skill metadata fits Copilot's frontmatter limit"
 printf 'old\n' > "$COPILOT_DIR/skills/security-audit/prior-install-marker"
 HOME="$HOME_DIR" COPILOT_HOME="$COPILOT_DIR" \
   bash "$INSTALLER" --harness copilot >/dev/null
-backup="$(find "$COPILOT_DIR/skills" -maxdepth 1 -type d -name '.security-audit.backup-*' -print -quit)"
+backup="$(find "$COPILOT_DIR/skill-backups" -maxdepth 1 -type d -name 'security-audit-*' -print -quit)"
 [ -n "$backup" ] && [ -f "$backup/prior-install-marker" ] \
   || bad "Copilot reinstall did not back up the previous bundle"
-ok "Copilot reinstall backs up the previous bundle"
+[ "$(ls -A "$COPILOT_DIR/skills" | wc -l)" -eq 1 ] || bad "the installer left something besides the skill in the skills folder"
+ok "Copilot reinstall backs up the previous bundle, outside the skills folder"
 
 rm -rf "$COPILOT_DIR/skills/security-audit"
 printf 'legacy-file\n' > "$COPILOT_DIR/skills/security-audit"
 HOME="$HOME_DIR" COPILOT_HOME="$COPILOT_DIR" \
   bash "$INSTALLER" --harness copilot >/dev/null
-file_backup="$(find "$COPILOT_DIR/skills" -maxdepth 1 -type f -name '.security-audit.backup-*' -print -quit)"
+file_backup="$(find "$COPILOT_DIR/skill-backups" -maxdepth 1 -type f -name 'security-audit-*' -print -quit)"
 [ -n "$file_backup" ] && grep -q '^legacy-file$' "$file_backup" \
   || bad "installer did not preserve a non-directory prior installation"
 assert_complete_skill "$COPILOT_DIR/skills/security-audit"

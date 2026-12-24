@@ -9,18 +9,15 @@ runner.
 
 See `github-actions/security-audit.yml`.
 
-Behavior:
-- **Push to `main`**: run `full` mode; commit the refreshed baseline
-  back to the repo with `[skip ci]`.
-- **Pull request**: run `delta` mode if a baseline exists, else `full`.
-  Uploads SARIF to the Security tab and **fails** the PR on CRITICAL
-  findings.
-- **Nightly**: full audit (catches new CVEs published against pinned
-  dependencies).
+- **Pull request:** `mode: diff`. Fails on a new HIGH or CRITICAL finding, or when the
+  review did not finish.
+- **Weekly:** `mode: update`. Commit the new baseline from its artifact, or run the
+  update locally, which is simpler.
+- It uploads nothing to GitHub Security. If you want findings tracked there, run
+  `lib/track-github.py` yourself after looking at them.
 
-Required repo configuration:
-- Secret `ANTHROPIC_API_KEY`.
-- Permission `security-events: write` (in the workflow file).
+Needs the secret `ANTHROPIC_API_KEY` and a committed baseline. Not tested on a live
+repository yet.
 
 For Copilot, use `scripts/run-e2e-test.sh --harness copilot` locally. Do not
 translate this workflow by simply replacing the token: hosted-runner Copilot
@@ -35,8 +32,6 @@ equivalent to the GitHub Actions one:
 1. Full-history checkout.
 2. Run `scripts/install-scanners.sh`.
 3. Invoke the chosen supported harness with `/security-audit mode: <mode>`.
-4. Upload `.claude-audit/current/findings.sarif` to your pipeline's
-   SARIF consumer (DefectDojo, Codacy, etc.).
-5. (Optional) Gate on CRITICAL count.
+4. Run `lib/finish-audit.py --fail-on HIGH` and use its exit code.
 
 PRs welcome if you adapt the GitHub example to another CI system.

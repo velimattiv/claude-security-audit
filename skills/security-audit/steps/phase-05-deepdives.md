@@ -1,45 +1,62 @@
 # Phase 5 — Parallel Deep Dives (12 categories)
 
-## 🛑 MANDATORY EXECUTION RULES (READ FIRST)
+## Run it
 
-📋 **This phase MUST produce, on disk, before advancing:**
-- `.claude-audit/current/phase-05-<category>-<partition>.jsonl` for EACH applicable-category × top-N-partition pair. NOT a single consolidated file.
-- `.claude-audit/current/phase-05-skipped.json` — ALWAYS written, even if no categories were skipped (`{"skipped": []}`). The file's presence is the signal that filtering ran.
-- `.claude-audit/current/phase-05.done` (marker written only after ALL expected JSONLs exist)
+**1. Write `.claude-audit/current/project-rules.md`.** Half a page, read by every
+agent. It decides what counts as a finding here, so take it from the project's
+own documents and check it against the code:
 
-🔁 **Sub-agent fan-out is MANDATORY, not optional:**
-- For each `(category, partition)` pair where the category's gate condition holds, invoke ONE sub-agent through the harness adapter in `workflow.md §5`, using the prompt template from `templates/subagent-prompt.md`. Concurrency cap: 8 in flight.
-- **If you find yourself reasoning "I'll just cover all 12 categories in one synthesis pass to save tokens" — STOP.** Serial single-pass coverage misses deep per-class bugs (alg:none JWT acceptance, 2FA trust gaps, zip-slip, LFI). The E2E regression test in `tests/e2e/` specifically targets these; skipping fan-out regresses the test.
-- Categories whose gating condition is false (e.g., `llm` when `profile.llm_usage.detected == false`) are legitimately skipped — record the skip in `phase-05-skipped.json`. The skipped list always exists; if no categories were skipped, write `{"skipped": []}`.
+- who the actors are and what each may already do ("an admin can read every
+  invoice by design");
+- which data would hurt, and whom, if it got out;
+- who is trusted, and what is outside the project's control;
+- what the project already accepted, with the document that says so;
+- any claim in the documents that the code does not keep. That is a lead.
 
-⛔ **DO NOT:**
-- Advance to Phase 6 until every applicable `(category × partition)` JSONL exists on disk AND the Verify block prints `phase-05 verified`.
-- Collapse categories into a single `phase-05-tokens.json` / `phase-05-findings.json` / similar consolidated shape — those are v1-era and break Phase 7 per-category aggregation + fixture matching.
-- Select a lightweight sub-agent model. Phase 5 requires the active harness's
-  high-capability general-purpose model (see §5.2).
+**2. Plan.** `plan-agents.py plan` writes `agent-plan.json`, `brief.md` and the
+prompts. Look at its table: is any large or exposed area guessed wrong? Fix
+`review` or `focus` in `partitions.json` and plan again.
 
----
+**3. Start the agents** as `workflow.md §5` says (Claude Code's Agent tool, or
+GitHub Copilot CLI's task tool), `inventory` stage first.
 
-**Goal.** For each top-N partition, run the applicable category-specific
-sub-agents (up to 11; gated ones may not fire) in parallel, 8 in flight.
-Each sub-agent consumes the Phase 0/1/2/3/4 artifacts and writes
-JSONL findings to disk. Only JSON summaries return through tool output.
+**4. Judge the scanner hits yourself** while the agents work, from the
+`.slim.json` files. File only real, reachable ones in
+`.claude-audit/current/scanner-findings.jsonl`, in the brief's format, with
+`evidence_class` "external_scanner" and `sources` naming the tool. One row per
+flaw, not per hit. For a vulnerable dependency, first check that the project
+calls the flawed part.
 
-**Inputs.** All prior-phase artifacts in `.claude-audit/current/`, plus
-per-partition scope from `partitions.json` and Phase 2's surface inventory.
+**5. Close gaps.** When the agents are done, run `merge-findings.py`. Then look
+for what fell between them: areas or flows an agent named as uncovered, a control
+that one agent relied on and none checked, a combination of two findings. Give
+these to one or two agents:
 
-**Outputs.**
-- `.claude-audit/current/phase-05-<category>-<partition>.jsonl` — one file
-  per (category, partition) pair. Each line conforms to `lib/finding-schema.json`.
-- `.claude-audit/current/phase-05-<category>-<partition>.done` — saga marker.
-- `.claude-audit/current/phase-05.done` — umbrella marker once all (cat, part)
-  pairs are finished.
+```bash
+SKILL_DIR=$(cat .claude-audit/.skill-dir); [ -n "$SKILL_DIR" ] || { echo "ERROR: SKILL_DIR not resolved"; exit 1; }
+python3 "$SKILL_DIR/lib/plan-agents.py" add --id gap-1 --areas web-api,jobs --categories auth,idor --task /path/to/task.md
+```
 
-**Execution model.** Up to `partitions.full_depth_count × 11` sub-agents
-(fewer when `llm`/`agentic` gates are false).
-Concurrency cap: **8 in flight** (see `workflow.md §5`); pairs beyond 8 queue. Partitions over the
-500K-token soft ceiling return `needs_recursion`; the orchestrator splits
-them and re-fans-out.
+What stays open goes into `extra-gaps.json`: `[{"what","why","areas"}]`. List in
+`areas` only those that must be reviewed again next time.
+
+**6. Have the serious findings attacked.** `merge-findings.py`, then
+`plan-agents.py disprove`, then start that agent. It did not write the findings
+and its task is to break them. Never judge that a serious finding is wrong
+yourself: that is this agent's work.
+
+**Which agents, and why these.** The plan copies the setup of the best measured
+run. Bundled agents, one per area for all categories, are cheap and find what
+depends on knowing the area. Separate agents for access control, record
+ownership, injection and list scoping find what a bundled reader skims over.
+Reading front-line code both ways, without either seeing the other's results,
+found serious flaws that one pass had missed.
+
+- `phase-05-<category>-<partition>[.suffix].jsonl` plus `.done` for every planned
+  pair, and `phase-05-skipped.json`, must exist. `merge-findings.py` checks it.
+- **Do not review a category yourself to save an agent.** One mind covering
+  everything in one pass missed accepted unsigned tokens, second-factor gaps, zip
+  extraction and file inclusion in measured runs.
 
 ---
 
@@ -64,10 +81,8 @@ full audit unless the user passes `categories: "<subset>"`.
 | 11 | MCP / Agentic | `cat-11-mcp-agentic.md` | only if `profile.mcp_agentic.detected == true` |
 | 12 | Collection Scoping (BOLA at list level) | `cat-12-collection-scoping.md` | always |
 
-**12 categories total** (10 always-on, incl. supply_chain and collection_scope;
-`llm` and `agentic` are gated). With the concurrency cap of 8, `(category,
-partition)` pairs queue into successive waves — the cap bounds in-flight
-sub-agents, not total pairs.
+**12 categories total** (10 always on; `llm` and `agentic` depend on the
+profile).
 
 > **Why 12 and not "fold it into cat-02".** cat-02's candidate filter requires an
 > id-shaped parameter, so a collection route with no params never becomes a
@@ -80,70 +95,21 @@ sub-agents, not total pairs.
 **Cross-cutting lenses.** Files under `steps/deepdive/` named `lens-*.md` are
 **not** categories and do not get their own fan-out. They describe a defect
 shape that cuts across several categories, and the categories that must apply
-them carry an explicit pointer. Today there is one:
+them carry an explicit pointer:
 
 | Lens | File | Applied in |
 |---|---|---|
 | Availability / integrity with no confidentiality component | `lens-availability-integrity.md` | cat-01, cat-02, cat-08, cat-12 |
+| What is reachable that should not be | `lens-exposure.md` | areas with web traffic or deployment files, and the config agent |
 
 A lens is not a 13th category because its findings are not a new kind of
 access-control failure — they are the *consequence* half of chains whose
 first half the existing categories already look for. See §5.14.
 
-## 5.2 — Fan-out procedure
+## 5.2 — Checks on every returned file
 
-The orchestrator must invoke the **active harness's general-purpose sub-agent
-primitive** once per applicable `(category, partition)` pair. This section is
-procedural, not a template. Use the adapter in `workflow.md §5`: Claude Code's
-Agent tool takes `subagent_type: "general-purpose"`; GitHub Copilot CLI's
-task/subagent tool takes `agent_type: "general-purpose"`.
-
-### Step A: compute the pair list
-
-Load `partitions.json` and the category table in §5.1. For every
-`p` in `partitions` where `p.depth == "full"`, walk every category `c`
-in §5.1. If `c`'s gate passes against `profile`, add `(c, p)` to the
-pair list. If the gate fails, record `{"category": c.id, "partition":
-p.id, "reason": c.gate_reason}` in a skip list.
-
-**Write the skip list** to `.claude-audit/current/phase-05-skipped.json`
-unconditionally. The shape is always an object wrapping an array:
-`{"skipped": [<entry>, ...]}`. If nothing was skipped, the array is
-empty: `{"skipped": []}`. The file's presence is the signal that
-filtering ran; the array length tells consumers whether any gating
-was triggered.
-
-### Step B: fan out, concurrency cap 8
-
-For each `(c, p)` in the pair list, invoke the harness sub-agent primitive with:
-- `description`: a short label like `"Deep dive auth on services-api"`
-  (one line, ≤80 chars).
-- the host-specific general-purpose selector from `workflow.md §5`.
-- `prompt`: the full prompt body assembled from
-  `templates/subagent-prompt.md`, with `{{phase-specific-method-body}}`
-  replaced by the contents of the matching `steps/deepdive/cat-NN-<slug>.md`,
-  `{{partition}}` replaced by the partition struct from
-  `partitions.json`, and `{{skill_dir}}` replaced by the absolute path
-  of this skill's directory (so the sub-agent can resolve
-  `$SKILL_DIR/lib/validate-findings.py` etc.).
-
-**Concurrency procedure (cap 8):** maintain a window of up to 8
-in-flight sub-agent invocations. Emit up to 8 sub-agent tool calls in one
-assistant turn; on the next turn, after the in-flight set has shrunk,
-dispatch the next pair(s) to refill the window. Do not exceed 8 in
-flight. Do not fire all `len(pairs)` sub-agent calls at once.
-
-**Model selection.** Use the harness's high-capability general-purpose default.
-Do not hardcode a provider-specific model ID and do not select a lightweight
-model. Treat the template's context budgets as upper bounds; split earlier when
-the active model has a lower context limit.
-
-### Step C: validate each returned JSONL before marking the pair done
-
-`$SKILL_DIR` was resolved during the workflow's first action and saved
-as a bare path to `.claude-audit/.skill-dir`. **Every** Bash invocation
-in this step must re-load it because harness shell calls may start fresh
-shells, so the variable does not persist across `(c, p)` iterations:
+`merge-findings.py` runs this for you on every file. Agents run it themselves
+before they reply:
 
 ```bash
 SKILL_DIR=$(cat .claude-audit/.skill-dir)
@@ -152,68 +118,15 @@ python3 "$SKILL_DIR/lib/validate-findings.py" \
     --schema "$SKILL_DIR/lib/finding-schema.json" \
     --cwe-map "$SKILL_DIR/lib/cwe-map.json" \
     --require-capabilities auth,idor,token_scope,collection_scope \
-    .claude-audit/current/phase-05-<c.id>-<p.id>.jsonl
+    --require-evidence-discipline <file>
 ```
 
-The v2.6 obligation gates run in the SAME invocation, via
-`--require-evidence-discipline`. JSON Schema cannot express "required only at
-HIGH+" or "required only on a refutation", so the validator checks them
-imperatively:
-
-```bash
-SKILL_DIR=$(cat .claude-audit/.skill-dir)
-[ -n "$SKILL_DIR" ] || { echo "ERROR: SKILL_DIR not resolved"; exit 1; }
-python3 "$SKILL_DIR/lib/validate-findings.py" \
-    --schema "$SKILL_DIR/lib/finding-schema.json" \
-    --cwe-map "$SKILL_DIR/lib/cwe-map.json" \
-    --require-capabilities auth,idor,token_scope,collection_scope \
-    --require-evidence-discipline \
-    .claude-audit/current/phase-05-<c.id>-<p.id>.jsonl
-```
-
-`--require-evidence-discipline` refuses: a HIGH+ row with no `sibling_sites`,
-or with `sibling_sites` and no `sibling_pattern` (an empty array is a CLAIM and
-is fine; a missing pattern is an omission wearing a claim's clothes); a
-`refuted` row with no `refutation_scope`; a `suggested_fix` with no
-`fix_confidence`, or a `verified` one with no cited `file:line`; a non-`reachable`
-`deployment_reachability` with no cite; and an `annexed_to` pointing at a parent
-that is not in the corpus, or set on a row that is not `heuristic_inventory`.
-
-> **Why the validator and not a `jq` gate.** Earlier drafts of this step used
-> three `jq` one-liners. They covered three of the six checks, could not see
-> the annex exemption, and — being a second implementation of the same rule —
-> were free to drift from the schema they were enforcing. One enforcer, one
-> place, exercised by `tests/test-evidence-discipline.sh` in CI.
-
-On exit 0, write
-`.claude-audit/current/phase-05-<c.id>-<p.id>.done`.
-On exit != 0, re-invoke the Agent with the validator's errors quoted back
-into the prompt. After the retry, if it still fails, record one placeholder INFO
-finding documenting the errors and proceed.
-
-Re-derive `sibling_sweeps_run` from the file rather than trusting the
-sub-agent's RETURN SHAPE. A count is cheap to assert and expensive to earn;
-where they disagree, the file wins.
-
-### Step D: write the umbrella marker
-
-Only after every `(c, p)` pair has a matching `.done` file (or
-placeholder INFO on double-failure), write
-`.claude-audit/current/phase-05.done`.
-
-Partitions with `p.depth == "inventory-only"` are **not** deep-dived.
-Their Phase 2 surface rows still appear in the Phase 7 report, but they
-receive no finding sub-agents.
-
-### Anti-pattern seen in earlier runs
-
-A single-shot orchestrator can be tempted to reason "I'll just walk
-through all 12 categories serially in one head-space and write a single
-consolidated JSON." **That pattern missed alg:none JWT acceptance,
-2FA trust gaps, zip-slip, and LFI** in v2.0.1's E2E iteration runs —
-all four are bugs that require category-specific deep attention which
-only per-sub-agent invocation provides. If you reach for the shortcut,
-stop and fan out.
+`--require-evidence-discipline` refuses: a HIGH+ row with no `sibling_sites`, or
+with `sibling_sites` and no `sibling_pattern` (an empty array is a claim and is
+fine; a missing pattern is an omission); a `refuted` row with no
+`refutation_scope`; a `suggested_fix` with no `fix_confidence`, or a `verified`
+one with no cited `file:line`; and a non-`reachable` `deployment_reachability`
+with no cite. `tests/test-evidence-discipline.sh` covers it.
 
 ## 5.3 — Finding schema (enforced on every sub-agent)
 
@@ -229,7 +142,7 @@ populate:
 - `title` (≤120 chars), `description` (≤800 chars)
 - `sources[]` — at least one source (grep, scanner, manual, or subagent)
 
-Conditionally required (enforced by the §5.2 Step C gates, not by the schema):
+Conditionally required (enforced by the §5.2 checks, not by the schema):
 - `sibling_pattern` + `sibling_sites[]` on every **HIGH+** row (§5.9)
 - `refutation_scope` on every row with `attacked: "refuted"` (§5.10)
 - `fix_confidence` on every row carrying a `suggested_fix` (§5.11)
@@ -254,32 +167,7 @@ exact sentence, left in prose, cost 96 days of exposure on a CONFIRMED finding.
 **Enforcement.** Every sub-agent MUST run the schema validator before
 emitting its RETURN SHAPE.
 
-**The bash block below is what the SUB-AGENT runs, NOT what the
-orchestrator runs.** The orchestrator's own validation pass is in
-§5.2 Step C and uses `$SKILL_DIR` from `.claude-audit/.skill-dir`.
-For the sub-agent, the orchestrator substitutes the literal absolute
-path into the prompt (per §5.2 Step B) before the prompt reaches the
-sub-agent. The placeholder shown here as `<absolute-path-to-skill>`
-will arrive at the sub-agent as a real path like
-`/home/user/.copilot/skills/security-audit`. **Do not emit this block
-directly to your Bash tool** — it is illustrative of the sub-agent's
-view, not a command for you to run:
-
-```bash
-# AS SEEN BY THE SUB-AGENT (orchestrator-side substitution already done):
-python3 "<absolute-path-to-skill>/lib/validate-findings.py" \
-    --schema "<absolute-path-to-skill>/lib/finding-schema.json" \
-    --cwe-map "<absolute-path-to-skill>/lib/cwe-map.json" \
-    --require-evidence-discipline \
-    .claude-audit/current/phase-05-<cat>-<partition>.jsonl
-```
-
-Exit 0 is required to proceed. On non-zero exit, the sub-agent fixes
-every reported issue and re-validates. The orchestrator's first
-post-sub-agent step is a second invocation of the validator — if the
-sub-agent skipped it or lied about passing, the orchestrator catches
-it and retries the sub-agent once. Second failure records a placeholder
-INFO-level finding and moves on.
+The command is in §5.2 and in the brief. Exit 0 is required.
 
 ## 5.4 — OWASP tagging
 
@@ -330,31 +218,11 @@ even when a scanner agrees with it — the scanner's agreement is recorded in
 because a second source appeared is the exact category error that let the
 19.8%- and 1.4%-true rule families call themselves mechanical ground truth.
 
-## 5.7 — Determining recursion
+## 5.7 — Areas that are too large
 
-A sub-agent that realizes its scoped partition exceeds 500K raw code
-tokens MUST return (stdout, JSON):
-
-```json
-{
-  "status": "needs_recursion",
-  "reason": "partition too large: ~720K raw tokens across 4 sub-modules",
-  "suggested_split": [
-    {"id": "p-subA", "paths_included": ["services/api/users/**"]},
-    {"id": "p-subB", "paths_included": ["services/api/orders/**"]}
-  ]
-}
-```
-
-The orchestrator reads the `suggested_split`, creates the sub-partitions,
-and re-fans-out.
-
-## 5.8 — Error / timeout handling
-
-- Sub-agent stdout not JSON → retry once with a corrected prompt; second
-  failure produces a placeholder INFO-level finding and moves on.
-- Sub-agent hangs → orchestrator's 80-turn budget expires; record timeout.
-- Sub-agent returns empty findings → valid; record as `findings_count: 0`.
+`plan-agents.py` warns when an area is larger than one agent reads well. Split
+it by concern and plan again. An agent that still cannot finish names what it did
+not read, and that becomes a gap.
 
 ## 5.9 — The sibling sweep (MANDATORY on every HIGH+ finding)
 
@@ -365,7 +233,7 @@ Every finding that survives to HIGH or CRITICAL derives its defect's shape as
 a mechanical pattern, runs that pattern repo-wide, and reports the full site
 list — **or states explicitly that the cited site is the only one.**
 
-**Procedure** (the sub-agent runs it; `templates/subagent-prompt.md` carries
+**Procedure** (the sub-agent runs it; `templates/brief.md` carries
 the operative wording):
 
 1. **Reduce the defect to a shape.** Not the sentence describing it — the
@@ -390,7 +258,7 @@ the operative wording):
 `"sibling_sites": []` is a **positive claim** — *"the cited site is the only
 one in the repository"* — admissible only with `sibling_pattern` present. An
 empty array with no pattern is an omission wearing a claim's clothes, and the
-§5.2 Step C gate rejects it.
+§5.2 check rejects it.
 
 > **The incident.** Of 34 defects the triage found and the audit missed, the
 > majority were the second, third and fourth site of a defect the audit had

@@ -441,6 +441,15 @@ class Diff(Case):
         self.assertEqual((r["run_status"], r["lifecycle"]["state"]), ("closed", "verified"))
 
 
+class Benchmark(Case):
+    def test_convert_for_realvuln(self):
+        self.full([self.IDOR(sibling_sites=[{"file": "app/api/admin.ts", "line": 2, "note": "same"}]),
+                   self.CMD(confidence="POSSIBLE", notes="Decided by: who sets job.name")], [self.YES])
+        out = json.loads(sh(sys.executable, LIB.parents[2] / "scripts/to-realvuln.py", CUR / "findings.json"))
+        self.assertEqual([(r["path"], r["extra"]["metadata"]["cwe"]) for r in out["results"]],
+                         [("app/api/invoices.ts", ["CWE-639"]), ("app/api/admin.ts", ["CWE-639"])])
+
+
 class Inventory(Case):
     def test_split_and_join(self):
         self.prepare()
@@ -481,6 +490,18 @@ class Scanners(Case):
         py("run-scanners.py", "--timeout", "1", code=None, env=self.tools(semgrep="sleep 20"))
         status = {s["name"]: s["status"] for s in load("phase-04-scanners/summary.json")["scanners"]}
         self.assertEqual(status["semgrep"], "timeout")
+
+
+class Wrapper(Case):
+    tools = Scanners.tools
+
+    def test_never_runs_a_script_from_the_audited_repository(self):
+        CUR.mkdir(parents=True)
+        Path("scripts").mkdir()
+        Path("scripts/run-audit-in-container.sh").write_text("touch pwned\n")
+        # a docker that does nothing, so the skill's own wrapper cannot start one
+        py("run-scanners.py", code=None, env=self.tools(docker="exit 1"))
+        self.assertFalse(Path("pwned").exists())
 
 
 class GitHub(Case):

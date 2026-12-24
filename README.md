@@ -4,27 +4,38 @@
 [![codeql](https://github.com/velimattiv/claude-security-audit/actions/workflows/codeql.yml/badge.svg)](https://github.com/velimattiv/claude-security-audit/actions/workflows/codeql.yml)
 [![license: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-A thorough, multi-phase security audit skill for
-[Claude Code](https://code.claude.com) and
-[GitHub Copilot CLI](https://docs.github.com/copilot/how-tos/use-copilot-agents/use-copilot-cli).
-Goes beyond generic vulnerability scanning by enumerating every attack
-surface (HTTP, gRPC, GraphQL, WebSocket, queue consumers, serverless
-handlers, mobile/desktop IPC — polyglot across 60+ frameworks), running an
-OWASP-methodology-tagged scanner bundle, and executing 12 parallel deep-dive
-categories (Auth/Authz, IDOR/BOLA, Token Scope, Collection Scoping, MITM,
-Crypto, Secrets, Deployment, Injection/SSRF, LLM-specific, Supply Chain & CI/CD,
-MCP/Agentic). Severity is **computed** over composed attack paths rather than
-asserted per finding.
+A security audit skill for [Claude Code](https://code.claude.com). It reads your
+whole codebase once, then only what changes.
 
-**Supported runtimes:** Claude Code and GitHub Copilot CLI. The same
-open-standard Agent Skill bundle runs on both; audit logic is not forked.
+- **Agents read the code, in 12 categories**: access control, record ownership,
+  lists that return too much, injection, tokens, secrets, cryptography,
+  deployment, supply chain, AI features and agents, and more.
+- **A separate agent tries to disprove every serious finding.** What it disproves is
+  reported as disputed, with what it examined.
+- **Severity is computed** from what each flaw needs and gives, so two small flaws
+  that combine into a serious one are rated as serious.
+- **It says what it did not cover.** A missing scanner, a failed agent or an unread
+  area is listed in the report.
+- **It remembers.** Open, fixed, accepted and dismissed findings carry over, so the
+  next run is cheaper and does not repeat itself.
+
+It is MIT licensed, runs locally, and uploads nothing unless you ask.
+
+> **How good is it?** Measured on one large codebase so far, which is not enough to
+> promise anything. [docs/BENCHMARKS.md](docs/BENCHMARKS.md) says what is known, what
+> is not, and how to measure it against other tools yourself.
+
+**GitHub Copilot CLI** is supported on a best-effort basis: the installer and
+instructions are tested, the quality of its audits is not.
 
 ## Version
 
-- **Unreleased** — **GitHub Copilot CLI harness support.** Adds dual-harness
-  installation, resource discovery, subagent fan-out adapters, and selectable
-  E2E execution while preserving Claude Code behavior.
-- **v2.6.1** (current) — **Credential containment.** Through v2.6.0 the audit
+- **v3.0.0** (current, not released yet) — **Cheap enough to run often.** New
+  `update`, `diff` and `fix-check` modes. Scripts now plan, merge, compare and
+  report. Models are chosen per role. Raw scanner output no longer reaches
+  the SARIF file. See the [CHANGELOG](CHANGELOG.md#300--unreleased) and the
+  [plan](docs/EPIC-v3-lean-audit.md).
+- **v2.6.1** — **Credential containment.** Through v2.6.0 the audit
   copied gitleaks' verbatim `region.snippet.text` into `findings.sarif` and then
   into a tracked `<output_dir>`, committing live secrets that the audited repo
   had correctly kept out of git. Two enforcers now stand between a scanner and a
@@ -138,39 +149,27 @@ open-standard Agent Skill bundle runs on both; audit logic is not forked.
 
 ## What it does
 
-1. **Discover** — builds a Project Map: languages, frameworks, monorepo
-   topology, ORM schemas, PII columns, LLM SDK usage, trust zones
-   (Phase 0).
-2. **Partition** — splits the repo into audit partitions and risk-ranks
-   them so deep-dive budget goes where it matters (Phase 1).
-3. **Inventory the attack surface** — not just HTTP routes: queues,
-   schedulers, webhooks, file uploads, serverless, mobile/desktop IPC,
-   admin/debug endpoints (Phase 2).
-4. **Keystone index** — the files whose change cascades invalidation
-   (Phase 3).
-5. **Run the scanner bundle in parallel** — semgrep, osv-scanner,
-   gitleaks, trufflehog, trivy, hadolint; optional brakeman, checkov,
-   kube-linter, govulncheck, psalm, zizmor by detected context. All
-   SARIF (Phase 4).
-6. **Deep-dive 12 categories** — each as a high-capability sub-agent,
-   fanned out per partition × category, 8 in flight (Phase 5).
-7. **Config audit + methodology spine** — CORS/CSP/cookies/headers plus
-   ASVS L2 / API Top 10 / LLM Top 10 / LINDDUN / STRIDE (Phase 6).
-8. **Synthesize** — dedupe, cross-reference, rank, tag with OWASP /
-   CWE methodology IDs. Emit human Markdown report, SARIF 2.1.0, and
-   CycloneDX SBOM (Phase 7).
-9. **Baseline** — persist for sub-minute delta-mode re-audits on PRs
-   (Phase 8).
+| Step | Who does it |
+|---|---|
+| Profile the project, split it into areas, list every route and other entry point | the lead session |
+| Run the scanners and clean credentials out of their output | script |
+| Decide which agents read what, and estimate the cost | script |
+| Read the code. Areas that strangers or users can reach are read twice, by different agents | Opus and Sonnet agents |
+| Check scanner hits and close gaps | the lead session |
+| Try to disprove every serious finding | an Opus agent |
+| Merge, compare with the last audit, rate, report, save the baseline | script |
 
-Typical run: 15–60 minutes (full mode) or 2–5 minutes (delta mode after
-baseline exists).
+**Cost.** The first full audit of a 235,000-line application (excluding tests) took
+32 agents, about 35 minutes of agent time and about $67 at list prices. That is one
+measurement. The skill prints an estimate before it starts. An update reviews only
+changed areas and costs a fraction of that; `diff` is one or two agents.
 
 ## Install
 
 Clone a tagged release, then install the complete bundle for your harness:
 
 ```bash
-git clone --depth 1 --branch v2.6.1 \
+git clone --depth 1 --branch v3.0.0 \
   https://github.com/velimattiv/claude-security-audit.git ~/Code/claude-security-audit
 bash ~/Code/claude-security-audit/scripts/install-skill.sh --harness claude
 # or:
@@ -183,7 +182,7 @@ Claude installs to `.claude/skills/security-audit`; Copilot installs to
 `COPILOT_HOME` and otherwise use `~/.copilot/skills/security-audit`.
 
 ```bash
-git clone --depth 1 --branch v2.6.1 \
+git clone --depth 1 --branch v3.0.0 \
   https://github.com/velimattiv/claude-security-audit.git /tmp/csa
 bash /tmp/csa/scripts/install-skill.sh --harness copilot --scope project \
   --project-root "$PWD"
@@ -195,8 +194,8 @@ and uninstall), see **[`docs/INSTALL.md`](docs/INSTALL.md)**.
 
 ## Scanner prerequisites
 
-The skill brings six security tools (semgrep, osv-scanner, gitleaks,
-trufflehog, trivy, hadolint) plus their rule databases. **The
+The skill uses five scanners (semgrep, osv-scanner, gitleaks, trivy, zizmor)
+plus their rule databases. **The
 recommended deployment shape is to run the entire audit — Claude
 Code, the skill, the scanners, and the project clone — inside an
 isolated container.** That keeps your daily-driver host clean and
@@ -205,7 +204,7 @@ matches CI/production isolation.
 ### Recommended — isolated container (everything inside)
 
 Use any container shape that gives you a clean working environment
-with `git`, Node 20+, Python 3.10+, plus a supported agent harness. Common
+with `git`, Node 20+, Python 3.11+, plus a supported agent harness. Common
 patterns:
 
 - **VS Code Dev Container / GitHub Codespaces** — declare
@@ -227,7 +226,7 @@ git clone <your-target-repo> /workspace/target
 copilot login
 
 # Install the skill at user-level inside the container
-git clone --depth 1 --branch v2.6.1 \
+git clone --depth 1 --branch v3.0.0 \
   https://github.com/velimattiv/claude-security-audit.git ~/Code/csa
 bash ~/Code/csa/scripts/install-skill.sh --harness copilot
 
@@ -272,7 +271,7 @@ runs there and is the larger trust boundary.
 scripts/install-scanners.sh    # only if you really mean it
 ```
 
-Six security tools on your laptop is invasive host state for a tool
+Five security tools on your laptop is invasive host state for a tool
 that may run once a week. The scanners auto-update their detection
 databases — that's continuous host churn from a security tool you
 installed *to look at security*. Use the isolated-container pattern
@@ -280,45 +279,40 @@ above unless you genuinely have no option.
 
 If you do go this route: don't half-install. A partial host install
 (some scanners present, some missing) is worse than no install —
-the audit report won't tell you which scanner-corroborated categories
-silently skipped. Run `scripts/install-scanners.sh --check` to verify
-all six landed; if any failed, fully fix the failure and re-run.
+you lose coverage, although the report does name what is missing. Run `scripts/install-scanners.sh --check` to verify
+they all landed; if any failed, fully fix the failure and re-run.
 
 Supported hosts: macOS (Homebrew), Debian/Ubuntu (apt), Fedora (dnf),
 Arch (pacman). Windows is **not** supported — use WSL or the isolated
 container pattern.
 
 **What Path B does NOT isolate.** The skill's orchestrator
-(`workflow.md`), deep-dive sub-agents (Phase 5), built-in-review
-sub-agents (Phase 4's `/security-review`, adversarial-review), and
-synthesis (Phase 7) all run in whatever runtime Claude Code uses.
+(`workflow.md`), deep-dive sub-agents (Phase 5) and synthesis (Phase 7) all run in whatever runtime Claude Code uses.
 Treat Path B as "sandboxed scanners," not "sandboxed audit."
 
-### Required scanner bundle (six, all SARIF-emitting, free / open-source)
+### Scanners
 
-- **semgrep** — polyglot SAST, community ruleset.
-- **osv-scanner** — SCA across all manifest ecosystems.
-- **gitleaks** — secrets in working tree + git history.
-- **trufflehog** — verified-secret sweep.
-- **trivy** — IaC + Dockerfile + vulns + SBOM.
-- **hadolint** — Dockerfile lint.
+- **semgrep**: code patterns. **osv-scanner**: known flaws in dependencies.
+  **gitleaks**: secrets, also in git history. **trivy**: infrastructure files.
+  **zizmor**: GitHub Actions.
+- When the project matches and the tool is installed: checkov (Terraform),
+  brakeman (Rails), govulncheck (Go), psalm (PHP).
+- On request: trufflehog (it contacts the provider of each secret it finds),
+  hadolint, grype, kube-linter, and an SBOM.
 
-Conditional adds (installed on demand by context): brakeman (Rails), checkov
-(Terraform-heavy), kube-linter (Kubernetes), govulncheck (Go reachability),
-psalm (PHP taint), zizmor (GitHub Actions).
-
-If any scanner is missing, the skill prints a degraded-mode warning and
-continues with whatever is installed. **Never hard-fails** for a missing
+If a scanner is missing, the audit goes on and the report lists the gap. **Never hard-fails** for a missing
 scanner.
 
 ## Use
 
 In Claude Code, invoke directly. In Copilot CLI, prefix the same form with
-`Use`, for example `Use /security-audit mode: delta`.
+`Use`, for example `Use /security-audit mode: update`.
 
 ```
 /security-audit                                   # full audit
-/security-audit mode: delta                       # requires baseline
+/security-audit mode: update                      # what changed since the last audit
+/security-audit mode: diff base: origin/main      # review one branch
+/security-audit mode: fix-check base: origin/main # did this branch fix the findings?
 /security-audit scope: "services/api"             # narrow to a path
 /security-audit categories: "crypto,mitm,secrets" # run only named deep-dives
 /security-audit mode: report                      # re-emit from artifacts
@@ -360,6 +354,12 @@ network-blocked vuln DB, semgrep auto-vs-explicit rulesets, delta-mode
 staleness, SARIF upload rejection).
 
 ## Licensing & attribution
+
+Several ideas in v3 come from
+[Cloudflare's security-audit-skill](https://github.com/cloudflare/security-audit-skill)
+(MIT): prompts written to files that the lead never reads, a baseline of content
+hashes, a diff review that knows the open findings, open questions as their own
+category, and a cost estimate up front. The text and code here are our own.
 
 - This skill: MIT (see `LICENSE`).
 - The adversarial review prompt under

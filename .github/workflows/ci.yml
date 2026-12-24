@@ -26,6 +26,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
@@ -130,6 +132,12 @@ jobs:
           # into isolated homes, checks backup/discovery behavior, and pins the
           # headless + subagent adapter contracts for both supported harnesses.
           bash tests/test-harness-compat.sh
+
+      - name: Audit scripts, start to finish
+        run: |
+          # Stand-ins for agents, scanners and GitHub: plan, merge, report,
+          # baseline, incremental modes, decisions, leaked credential.
+          python3 tests/test-audit-scripts.py
 
       - name: Scanner call safety
         run: |

@@ -20,7 +20,7 @@ Clone the repository, then use the installer so every referenced resource is
 copied and an existing installation is backed up:
 
 ```bash
-git clone --depth 1 --branch v2.6.1 \
+git clone --depth 1 --branch v3.0.0 \
   https://github.com/velimattiv/claude-security-audit.git ~/Code/csa
 bash ~/Code/csa/scripts/install-skill.sh --harness copilot
 # or: --harness claude
@@ -65,12 +65,12 @@ git clone <your-target-repo> /workspace/target
 copilot login
 
 # 3. Install the skill at user-level inside the container
-git clone --depth 1 --branch v2.6.1 \
+git clone --depth 1 --branch v3.0.0 \
   https://github.com/velimattiv/claude-security-audit.git ~/Code/csa
 bash ~/Code/csa/scripts/install-skill.sh --harness copilot
 
 # 4. Verify
-cat ~/.copilot/skills/security-audit/VERSION                  # 2.6.1
+cat ~/.copilot/skills/security-audit/VERSION                  # 3.0.0
 ls  ~/.copilot/skills/security-audit/manifest.yaml            # must exist
 ls  ~/.copilot/skills/security-audit/lib/validate-findings.py # must exist
 
@@ -250,8 +250,10 @@ full command surface.
 
 | Form | Meaning |
 |---|---|
-| `/security-audit` | Full audit, default mode. 30-60 min on a 100K-LOC repo. |
-| `/security-audit mode: delta` | Delta mode — requires a prior baseline. Sub-minute typical. |
+| `/security-audit` | Full audit. Prints an estimate of agents and cost before it starts. |
+| `/security-audit mode: update` | Review what changed since the last audit. Needs a baseline. `mode: delta` still works. |
+| `/security-audit mode: diff base: origin/main` | Review one branch. |
+| `/security-audit mode: fix-check base: origin/main` | Check that a branch fixes the findings it touches. |
 | `/security-audit scope: services/api` | Scope all phases to the path prefix. |
 | `/security-audit categories: crypto,mitm,secrets` | Run only the named deep-dive categories. |
 | `/security-audit mode: report` | Re-emit the report from existing `.claude-audit/current/` artifacts. |
@@ -264,14 +266,19 @@ To pull a newer version:
 ```bash
 cd ~/Code/claude-security-audit
 git fetch --tags
-git checkout v2.0.X    # or `main` for unreleased
-bash scripts/install-skill.sh --harness copilot
+git checkout v3.X.Y    # or `main` for unreleased
+bash scripts/install-skill.sh --harness claude   # or copilot
+bash scripts/install-scanners.sh --upgrade       # replaces scanners older than the pins
 ```
+
+The previous version is kept in `skill-backups/`, beside the `skills/` folder.
+
+**From v2:** your baseline keeps working. The first `mode: update` compares with git
+because a v2 baseline holds no file hashes. The skill needs Python 3.11 or newer.
 
 The skill writes `skill_version` into every artifact it produces, so
 old artifacts in `.claude-audit/baseline.json` remain readable across
-versions (delta mode invalidates per the rules in
-`steps/phase-08-baseline.md`).
+versions (`lib/delta-mode.md`).
 
 ## Uninstalling
 

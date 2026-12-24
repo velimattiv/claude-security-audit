@@ -1,6 +1,6 @@
 # EPIC v3 — Lean Audit
 
-Status: **proposed, for review**. No code has changed.
+Status: **implemented, not yet proven** (section 7).
 
 ## 1. Goal
 
@@ -60,45 +60,48 @@ full audit was uploaded and 1,833 alerts were still open 12 weeks later:
 
 ## 3. Design
 
+> Changed on 2026-12-25. An earlier version replaced the category reviews with
+> small file units and condensed the instructions. The setup of run B gave good
+> results for its price, so v3 makes **that** the default and adds nothing that
+> has not shown a better outcome.
+
 ```
-scripts: scan, dedupe, plan units, build packets          no model
+scripts: scanners, inventories, agent plan, prompts          no model
    ↓
-review:  one agent per unit, all vulnerability classes    Sonnet, high effort
+review:  front-line areas twice, everything else once        Opus + Sonnet, high effort
    ↓
-verify:  try to disprove HIGH and CRITICAL                Opus
+gaps:    what fell between the reviewers                     Sonnet, high effort
    ↓
-cross-unit: attack paths, variants, shared controls       Opus, few agents
+attack:  try to disprove every HIGH and MEDIUM               Opus
    ↓
-scripts: merge, severity gate, redact, report, baseline   no model
+scripts: merge, severity gate, redact, report, baseline      no model
 ```
 
-### 3.1 Units replace category × partition
+### 3.1 Agent plan
 
-A unit is a group of related files, about 12 files or 96 KB. One reviewer covers
-every class in two passes: the code that is present, then the controls that
-should be present and are not. Our deep-dive files become reference sections,
-included only where they fit the unit.
+`lib/plan-agents.py` writes a shared brief and one short prompt per agent. The
+lead supplies what a script cannot know: the project's own rules, and where to
+look in each area.
 
-This is the main risk: the 86/89 result came from per-category agents. Units
-holding authentication, authorization or tenant-data access therefore get a
-second, independent review in `full` mode.
+- **Front-line areas** (reachable by strangers, users or admins): one Opus agent
+  per area for all categories, then four Sonnet agents (access control, record
+  ownership, injection, list scoping) over all of them, without seeing the first
+  results.
+- **Background code:** the same four, plus one for keys, network and tokens.
+- **Plugins, infrastructure, database, web pages:** one Sonnet agent each.
+
+The category files stay in full.
 
 ### 3.2 Model policy
 
-| Work | Default |
-|---|---|
-| Inventories, planning, dedupe, report assembly | scripts |
-| Unit review | Sonnet, high effort |
-| Critical units, verification, cross-unit | Opus |
-
-- Users can override this. It replaces every "never use a smaller model" rule.
-- Haiku is not used until a measurement supports it.
-- The report records the model and effort of every stage.
+Models belong to roles, and users can change them in `.claude-audit/config.json`.
+This replaces every "never use a smaller model" rule. Haiku is not used until a
+measurement supports it.
 
 ### 3.3 Incremental modes
 
 - The baseline stores a content hash per reviewed file, plus open findings.
-- `update` reviews units whose files changed and carries the rest forward.
+- `update` reviews areas whose files changed and carries the rest forward.
 - A changed shared control (auth middleware, tenant scoping) gets **one** agent
   that checks its callers. Today it makes whole partitions stale.
 - `diff` runs one reviewer, told which findings are already known. A verifier
@@ -130,17 +133,14 @@ asking what to do with them:
 
 - Not asked when there are no confirmed findings, or in unattended runs, which
   do nothing unless configured otherwise.
-- Option 2 appears only where code scanning is available and the user has
-  access. Before uploading, it shows the number of alerts and who can see them.
-- Choosing option 2 is remembered in the baseline. Later `update` and `full`
-  runs then offer to refresh that list, because an upload that is never
-  refreshed goes stale (section 2). A refresh always sends the complete open
-  list under one tool name and category, and drops a finding only when its fix
-  was confirmed.
+- Before uploading, option 2 shows the number of alerts and who can see them.
+- An upload always sends the complete open list under one tool name and category,
+  and drops a finding only when its fix was confirmed.
 - Raw scanner results are never uploaded. `findings.sarif` holds confirmed
   findings only.
 - Alert identity must survive line moves, and dismissals must be read back into
-  the baseline. Option 2 ships only once both are tested.
+  the baseline. Both are tested against a stand-in for GitHub only, and the skill
+  says so when it offers option 2.
 
 **Optional outputs.** SBOM, KEV/EPSS and ASVS are off unless requested. Trivy's
 licence scan is removed from the audit.
@@ -148,7 +148,7 @@ licence scan is removed from the audit.
 ### 3.5 Egress and ingress
 
 Egress matters in integration-heavy codebases, so its inventory stays. Its
-output becomes **leads** given to the unit reviewer, never findings. The same
+output becomes **leads** given to the reviewers, never findings. The same
 applies to collection scoping. A rule can return to producing findings when it
 measures at least 80% true on two codebases.
 
@@ -178,8 +178,8 @@ and bulk or sequential record access.
 | zizmor | run when GitHub Actions workflows exist, with a severity threshold |
 | checkov, brakeman, govulncheck, psalm | keep, for matching stacks only |
 | trufflehog | opt-in: live checks contact credential providers |
-| hadolint | drop: 10 of 11 results on Juice Shop were one style rule |
-| grype, kube-linter | drop if a test confirms the overlap |
+| hadolint | on request: 10 of 11 results on Juice Shop were one style rule |
+| grype, kube-linter | on request; how much they overlap with the others is untested |
 
 - One script runs, dedupes and shortens the results. On Juice Shop, five tools'
   raw SARIF was about 550K tokens, against about 2K as rule, file and line.
@@ -193,13 +193,11 @@ and bulk or sequential record access.
 
 | Idea | Used in |
 |---|---|
-| Files grouped into units, one reviewer each | 3.1 |
-| A separate pass for absent controls | 3.1 |
+| Looking separately for controls that are missing | brief |
 | Prompts written to files; the orchestrator never reads them | 3.1 |
 | Content-hash baseline, carrying findings forward | 3.3 |
 | Diff review that knows existing findings | 3.3 |
 | `open` items: claims decided by one fact outside the code | report |
-| Search for variants of each confirmed finding | cross-unit |
 | Agent count and cost estimate before starting | all modes |
 
 **Not adopted:** one agent for nearly every step (its planner proposed about 129
@@ -217,26 +215,14 @@ it: its licence does not allow redistribution.
 Attack-path composition and the severity gate, credential redaction and the
 deliverable check, coverage accounting, baseline history, and evidence classes.
 
-## 7. Waves
+## 7. Status
 
-**Wave 0 — stop the noise.** Can ship alone as v2.7.
-- Only confirmed findings in `findings.sarif`; raw scanner results in a separate
-  file; remove the licence scan and the upload step from the CI example.
-- The closing question, with options 1 and 3.
-- New model policy; untrusted-content rule; refused agents shown as gaps.
-- Update scanner pins.
+Everything above is implemented and tested offline. There is no v2.7. Not proven:
 
-**Wave 1 — planner and unit review.** Unit planner, packets, reviewer and
-verifier prompts, merge script. The v2 path stays available.
-
-**Wave 2 — incremental.** Content-hash baseline, `update`, `diff`, a GitHub
-Actions example, and option 2 of the closing question.
-
-**Wave 3 — exposure and cross-unit.** Exposure sections, variant search,
-shared-control review, egress leads.
-
-**Wave 4 — prove it, then delete.** Run section 8. Remove the v2 path only if it
-passes.
+- a full audit with a real model from start to finish;
+- the incremental modes on a real history of changes;
+- option 2 on a live repository;
+- quality compared with other tools: see [BENCHMARKS.md](BENCHMARKS.md).
 
 ## 8. Acceptance
 
@@ -252,14 +238,13 @@ Run on the commit that run B audited, without giving v3 that report.
 | Fix check | on run B's remediation PR, confirms real fixes and flags one deliberately broken fix |
 | Baseline | accepted findings are not raised again over 3 runs |
 | GitHub list | over 3 uploads: moved lines open no new alerts, dismissed alerts stay dismissed, confirmed fixes close |
-| Instruction weight | ≤ 100 KB, from about 300 KB |
+| Better than no skill | beats the same model with a plain prompt on RealVuln, by more than the spread between runs |
 | Existing fixtures | no regression on Juice Shop hard expectations |
 
 One codebase is not proof. Run a second, in a different stack, before tagging
 v3.0. Run B is itself incomplete, so extra confirmed findings count for v3.
 
-## 9. Open decisions
+## 9. Decisions
 
-1. **Copilot CLI.** Proposed: best effort, with a compatibility test and no
-   accuracy claims. The alternative is to remove it.
-2. **Wave 0 as v2.7.** Proposed: yes, since it fixes current users' noise.
+1. **Copilot CLI:** best effort, with a compatibility test and no accuracy claims.
+2. **No v2.7.** The noise fixes ship with v3.

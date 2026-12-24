@@ -32,7 +32,7 @@ from audit_common import (CUR, LIB, die, now, output_dir, read_json, repo_files,
 OUT = CUR / "phase-04-scanners"
 SKIP_DIRS = ["node_modules", ".claude-audit"]
 OPTIONAL = ["trufflehog", "sbom", "grype", "kube-linter", "hadolint"]
-WRAPPER_TOOLS = {"semgrep", "osv", "gitleaks", "trufflehog", "trivy"}
+WRAPPER_TOOLS = {"semgrep", "osv", "gitleaks", "gitleaks-history", "trufflehog", "trivy", "zizmor"}
 
 # manifest -> lockfiles that make its dependencies checkable
 LOCKS = {
@@ -121,7 +121,9 @@ def tools(files):
 
 
 def find_wrapper():
-    roots = [os.environ.get("AUDIT_SKILL_REPO"), "."]
+    # Only from the skill's own clone. Looking in the audited repository would
+    # let that repository choose what runs here.
+    roots = [os.environ.get("AUDIT_SKILL_REPO"), LIB.parents[2]]
     for r in roots:
         p = Path(r or "/nonexistent") / "scripts/run-audit-in-container.sh"
         if p.is_file() and (shutil.which("podman") or shutil.which("docker")):
@@ -149,7 +151,7 @@ def run_one(name, spec, timeout, wrapper):
     if os.environ.get("AUDIT_FORCE_PATH_B") == "1" or not shutil.which(binary):
         if not (wrapper and name in WRAPPER_TOOLS):
             return {**row, "status": "missing", "invocation": "skipped", "notes": f"{binary} is not installed"}
-        cmd = ["bash", str(wrapper), "scan", binary]
+        cmd = ["bash", str(wrapper), "scan", "gitleaks-history" if name == "gitleaks-history" else binary]
         row["invocation"] = "path_b"
     t0 = time.time()
     try:

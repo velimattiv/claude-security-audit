@@ -29,9 +29,10 @@ the ground truth that Phases 3-7 cross-reference.
 **Output.** `.claude-audit/current/phase-02-surface.json` conforming to
 `lib/surface-schema.json`, plus the saga marker `phase-02.done`.
 
-**Execution model.** One sub-agent **per partition** using the shared
-template at `templates/subagent-prompt.md`. The orchestrator caps
-concurrency at 8 in-flight sub-agents. Inventory-only partitions still get
+**Execution model.** Up to about 150 routes, or when the framework can list them
+(a route table, an OpenAPI file, file-based routing), write a short script and do
+it yourself. Beyond that, one sub-agent **per partition**, with a mid-size model
+and at most 8 in flight, given §2.2 to 2.8 of this file as its instructions. Inventory-only partitions still get
 enumerated (Phase 5 will skip them, but Phase 2 runs for all).
 
 **Principle.** Do **not** sample. Enumerate exhaustively. A missed surface
@@ -41,10 +42,7 @@ is a missed finding in every downstream phase.
 
 ## 2.1 — Per-Partition Sub-Agent
 
-Invoke with the template. Fill `{{extra-inputs}}` to empty. Fill
-`{{phase-specific-method-body}}` with the body of §2.2-2.5 below.
-
-Return shape (per template): the count of surfaces written, the by-category
+Return shape: the count of surfaces written, the by-category
 breakdown, and the artifact path.
 
 ## 2.2 — Detect frameworks in scope
@@ -260,6 +258,11 @@ all four artifacts exist.
   Phase 5 will deduplicate by hash where relevant.
 - **Vendor code.** Any path matching an `ignore.txt` pattern is skipped —
   no surface emitted regardless of apparent route-like structure.
+
+> **v3.** Do not inventory 2.11 and 2.12 yourself. `lib/inventory.py split`
+> extracts the candidates, the plan's `inventory` agents judge them using the
+> rules in these two sections, and `lib/inventory.py join` writes
+> `phase-02-collections.json` and hands the mechanical leads to the reviewers.
 
 ## 2.11 — Egress-sink inventory + credential ledger (v2.4, GLOBAL)
 

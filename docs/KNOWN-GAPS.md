@@ -499,3 +499,38 @@ failure direction is misattribution, not silence — but it is unverified, and o
 a codebase with several same-CWE defects per file it is the likeliest annex
 error. Treat `sibling_sites` on a finding with many same-CWE neighbours as a
 claim to spot-check, not a result.
+
+---
+
+## v3.0 — lean audit
+
+### 34. No comparison with other tools yet
+
+The skill has no benchmark score, and the setup it uses by default was measured once,
+on one codebase. See [BENCHMARKS.md](BENCHMARKS.md).
+
+### 35. The cost estimate rests on one run
+
+It multiplies average costs per agent from that run and prints a wide range. It does
+not count the lead session, which was a real part of the bill.
+
+### 36. Models are planned, not verified
+
+The report states the models the plan asked for. The harness does not tell the skill
+which model answered.
+
+### 37. An update sees as far as its reviewers look
+
+A change can break something in an unchanged area. Changed shared controls get their
+own reviewer, and reviewers follow callers, but only a full audit reads old code with
+fresh eyes.
+
+### 38. A dismissal is tied to the text of one line
+
+A false positive stays dismissed while the flagged line keeps its text and file. After
+a rename or an edit it can come back, and needs another look anyway.
+
+### 39. The GitHub upload is tested against a stand-in only
+
+Line moves, dismissals and closing of alerts follow GitHub's documentation. Nobody has
+confirmed them on a live repository.
