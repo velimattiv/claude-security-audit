@@ -42,20 +42,24 @@ across the prompts. Anthropic's
 goals and completion criteria over fixed steps, no mandatory delegation, no
 fixed agent roles, and effort settings in place of emphatic wording.
 
-**GitHub code scanning floods.** One v2.5 run wrote 1,361 rows. Causes in the
-current design:
+**GitHub code scanning floods.** Measured on one real repository, where a single
+full audit was uploaded and 1,833 alerts were still open 12 weeks later:
 
-1. Raw scanner runs are copied into `findings.sarif` (§7.8), so unreviewed
-   scanner output is uploaded as alerts.
-2. The fingerprint is written as `partialFingerprints.primary`. GitHub's docs
-   say it uses `primaryLocationLineHash`. Ours also contains the line number,
-   so it changes when code moves.
-3. `security-severity` is set on each result. GitHub documents it on the rule.
+| Open alerts | Count |
+|---|---|
+| Trivy licence notices (MIT, BSD, ISC and similar) | 983 |
+| Our mechanical egress and collection rules | 340 |
+| Our methodology checklist rows | 165 |
+| Our other findings | 295 |
+| Other scanner results | 50 |
 
-Items 2 and 3 come from reading GitHub's docs and need a test upload. The
-maintainer's experience was that hundreds of false or already fixed alerts could
-not practically be dismissed. Items 1 and 2 are the likely reasons, not proven
-ones.
+- About 81% were licence notices, mechanical leads or checklist rows. One alert
+  was rated high.
+- **They stayed open because no later audit was uploaded.** The one scanner that
+  was uploaded again (osv-scanner) had 16 alerts close as fixed.
+- Fingerprints did not cause this backlog, but they matter once uploads repeat:
+  ours contains the line number, and sits in `partialFingerprints.primary`,
+  while GitHub's docs say it uses `primaryLocationLineHash`. Needs a test.
 
 ## 3. Design
 
@@ -104,9 +108,11 @@ second, independent review in `full` mode.
   runs only if it reports HIGH or above.
 - Scanners cover the whole repository in every mode; they use no model tokens.
 
-### 3.4 GitHub Security is the tracker
+### 3.4 GitHub Security as the tracker (opt-in)
 
-The audit uploads **one deduplicated, prioritised list**, and people work
+Upload is off by default. It suits repositories where a team already works in
+the Security tab and audits run regularly; a one-off upload goes stale. When it
+is on, the audit uploads **one deduplicated, prioritised list**, and people work
 through it in GitHub's Security tab. Raw scanner output is never uploaded.
 
 **What goes in**
@@ -141,7 +147,8 @@ and removes them after confirmation. It never runs by itself.
 **Limits.** Reading dismissals needs a token with code-scanning access. Where
 code scanning is not available, the same list can become GitHub issues.
 
-**Optional outputs.** SBOM, KEV/EPSS and ASVS are off unless requested.
+**Optional outputs.** SBOM, KEV/EPSS and ASVS are off unless requested. Trivy's
+licence scan is removed from the audit.
 
 ### 3.5 Egress and ingress
 
