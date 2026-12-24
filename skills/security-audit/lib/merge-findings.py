@@ -1,0 +1,404 @@
+#!/usr/bin/env python3
+"""Join every agent's output with the last audit, and list what was not covered.
+
+Reads the plan, phase-05 and phase-06 files, scanner-findings.jsonl, verdicts,
+statuses of known findings, and the baseline. Writes:
+  phase-07-findings-annexed.jsonl   every row, one per flaw
+  coverage-gaps.json                what nobody reviewed, and why
+  possible-duplicates.json          pairs for the lead to judge
+
+Two optional files let the lead decide things a script should not guess:
+  duplicates.json    [{"keep": id, "drop": [ids], "why": "..."}]
+  extra-gaps.json    [{"what": "...", "why": "...", "areas": ["..."]}]
+
+Exit 3: some files are missing or invalid and can still be repaired. Send them
+back to their agent, or rerun with --final to record them as gaps.
+"""
+import argparse
+import re
+import subprocess
+import sys
+from collections import Counter, defaultdict
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from audit_common import (CUR, LIB, RANK, SEVERITIES, die, fingerprint, git, load_sibling,  # noqa: E402
+                          norm_path, now, read_json, read_jsonl, write_json, write_jsonl)
+
+NEEDED = ("id", "severity", "category", "partition", "file", "line", "cwe", "title")
+composer = load_sibling("compose-attack-paths.py")
+baseline = load_sibling("baseline.py")
+
+
+class Merge:
+    def __init__(self):
+        self.gaps, self.areas, self.repair = [], set(), []
+        self.run = (read_json(CUR / "phase-00-profile.json", {}) or {}).get("audit_id") or now()
+        self.head = (git("rev-parse", "HEAD") or "").strip()
+        self.plan = read_json(CUR / "agent-plan.json", required=True)
+
+    def gap(self, what, why, areas=()):
+        self.gaps.append({"what": what, "why": why, "areas": sorted(areas)})
+
+    # --- did every agent deliver? ---------------------------------------
+    def check_outputs(self):
+        planned, done = defaultdict(set), set()
+        for a in self.plan["agents"]:
+            missing = []
+            for o in a["outputs"]:
+                path = CUR / o
+                ok = path.exists()
+                if o.startswith("phase-05-") and o.endswith(".jsonl"):
+                    ok = ok and path.with_suffix(".done").exists()
+                    pair = next(((ar, c) for ar in a["areas"] for c in a["categories"]
+                                 if o == f"phase-05-{c}-{ar}{a['suffix']}.jsonl"), None)
+                    if pair:
+                        planned[pair].add(a["id"])
+                        if ok:
+                            done.add(pair)
+                if not ok:
+                    missing.append(o)
+            if a["stage"] == "deep-dive" and self.plan["mode"] in ("diff", "fix-check") and missing:
+                self.areas |= set(a["areas"])
+            if missing:
+                self.repair.append(f"{a['id']}: no finished {', '.join(missing[:4])}" + (" ..." if len(missing) > 4 else ""))
+                self.gap(f"agent {a['id']} ({', '.join(a['areas'])[:80] or a['stage']})",
+                         f"it did not finish {len(missing)} of {len(a['outputs'])} outputs: {', '.join(missing[:6])}", a["areas"])
+        never = defaultdict(list)
+        for (area, cat) in planned:
+            if (area, cat) not in done:
+                never[area].append(cat)
+        self.areas |= set(never)
+        for area, cats in sorted(never.items()):
+            self.gap(f"area {area}", f"nobody finished: {', '.join(sorted(cats))}", [area])
+        for p in read_json(CUR / "partitions.json", {"partitions": []})["partitions"]:
+            if p.get("depth") == "inventory-only":
+                self.gap(f"area {p['id']}", "listed only, not reviewed in depth")
+
+    # --- read -------------------------------------------------------------
+    def load(self):
+        rows = []
+        files = sorted(CUR.glob("phase-05-*.jsonl")) + [CUR / "phase-06-linddun.jsonl", CUR / "scanner-findings.jsonl"]
+        for f in files:
+            if not f.exists() or not f.stat().st_size:
+                continue
+            got, problems = read_jsonl(f)
+            r = subprocess.run([sys.executable, str(LIB / "validate-findings.py"), "--schema", str(LIB / "finding-schema.json"),
+                                "--cwe-map", str(LIB / "cwe-map.json"), "--require-capabilities",
+                                "auth,idor,token_scope,collection_scope", "--require-evidence-discipline", str(f)],
+                               capture_output=True, text=True)
+            if r.returncode or problems:
+                why = "; ".join(problems[:2]) or re.sub(r"\s+", " ", (r.stdout + r.stderr))[-300:]
+                self.repair.append(f"{f.name}: invalid: {why}")
+                self.gap(f"output {f.name}", f"some rows are invalid, read them by hand: {why}"[:400])
+            rows += self.usable(got, f.name)
+        cfg = read_json(CUR / "phase-06-config.json", {}) or {}
+        rows += self.usable([r for r in cfg.get("findings") or [] if isinstance(r, dict)], "phase-06-config.json")
+        for r in rows:
+            r["file"] = norm_path(r["file"])
+            r.pop("fingerprint", None)  # identity is computed here, never by an agent
+            r.setdefault("evidence_class", "agent_judgement")
+            r.setdefault("confidence", "LIKELY")
+            r.setdefault("owasp_ids", [])
+            r.setdefault("sources", [{"kind": "manual"}])
+            r.setdefault("description", r["title"])
+            r["run_status"] = "new"
+        leads = []
+        for name in ("phase-06-egress.jsonl", "phase-06-collections.jsonl"):
+            if (CUR / name).exists():
+                leads += read_jsonl(CUR / name)[0]
+        for r in leads:  # a lead has no severity and cannot raise anything else's
+            r["severity_asserted"], r["severity"] = r["severity"], "INFO"
+            r["evidence_class"], r["run_status"] = "heuristic_inventory", "new"
+            r.pop("postconditions", None), r.pop("preconditions", None)
+            r["file"] = norm_path(r["file"])
+        ids = Counter()
+        for r in rows + leads:
+            ids[r["id"]] += 1
+            if ids[r["id"]] > 1:
+                r["id"] = f"{r['id']}-{ids[r['id']]}"
+        return rows, leads
+
+    def usable(self, rows, where):
+        good = []
+        for r in rows:
+            r["severity"] = str(r.get("severity", "")).upper()
+            lost = [k for k in NEEDED if not r.get(k)]
+            if not isinstance(r.get("line"), int) or r["severity"] not in SEVERITIES:
+                lost.append("line or severity")
+            if lost:
+                self.gap(f"a row in {where}", f"left out, because it lacks {', '.join(lost)}: {str(r.get('title'))[:120]}")
+                self.repair.append(f"{where}: a row lacks {', '.join(lost)}")
+            else:
+                good.append(r)
+        return good
+
+    # --- one row per flaw -------------------------------------------------
+    @staticmethod
+    def fold(keep, drop):
+        keep["aliases"] = sorted({*(keep.get("aliases") or []), drop["id"], *(drop.get("aliases") or [])} - {keep["id"]})
+        keep["owasp_ids"] = sorted({*(keep.get("owasp_ids") or []), *(drop.get("owasp_ids") or [])})
+        sites = list(keep.get("sibling_sites") or [])
+        have = {(norm_path(s.get("file")), s.get("line")) for s in sites} | {(keep["file"], keep["line"])}
+        extra = [s for s in [{"file": drop["file"], "line": drop["line"], "note": f"from {drop['id']}"}, *(drop.get("sibling_sites") or [])]
+                 if (norm_path(s.get("file")), s.get("line")) not in have]
+        if extra:
+            keep["sibling_sites"] = sites + extra
+            keep.setdefault("sibling_pattern", drop.get("sibling_pattern") or "same flaw, reported separately")
+        if RANK[drop["severity"]] > RANK[keep["severity"]]:
+            keep["severity"] = drop["severity"]
+        for k in ("suggested_fix", "fix_confidence", "verification_probe", "sibling_pattern", "sibling_sites"):
+            if drop.get(k) and not keep.get(k):
+                keep[k] = drop[k]
+
+    def dedupe(self, rows):
+        # a refuted row must not swallow a live one
+        groups = defaultdict(list)
+        for r in rows:
+            groups[(r["file"], r["line"], r["cwe"], r["category"], r.get("attacked") == "refuted",
+                    r["title"] if r["category"] == "methodology" or r["evidence_class"] == "external_scanner" else "")].append(r)
+        out = []
+        for g in groups.values():
+            g.sort(key=lambda r: (-RANK[r["severity"]], -len(r["description"])))
+            for d in g[1:]:
+                self.fold(g[0], d)
+            out.append(g[0])
+        by = {r["id"]: r for r in out}
+        alias = {a: r for r in out for a in r.get("aliases") or []}
+        for d in read_json(CUR / "duplicates.json", []):
+            keep = by.get(d["keep"]) or alias.get(d["keep"])
+            for x in d["drop"]:
+                drop = by.get(x)
+                if keep is None or drop is None or drop is keep:
+                    print(f"note: duplicates.json: {d['keep']} / {x} not found or already joined")
+                    continue
+                self.fold(keep, drop)
+                out.remove(drop)
+                by.pop(x)
+        return out
+
+    @staticmethod
+    def suggest(rows):
+        live = [r for r in rows if r["category"] != "methodology" and r.get("attacked") != "refuted"
+                and r["evidence_class"] != "heuristic_inventory"]
+        pairs = []
+        for i, a in enumerate(live):
+            for b in live[i + 1:]:
+                sim = composer._title_sim(a["title"], b["title"])
+                near = a["file"] == b["file"] and abs(a["line"] - b["line"]) <= 15
+                if (near and (a["cwe"] == b["cwe"] or a["category"] == b["category"] or sim >= 0.34)) or sim >= 0.6:
+                    pairs.append({"a": a["id"], "b": b["id"], "at": [f"{a['file']}:{a['line']}", f"{b['file']}:{b['line']}"],
+                                  "titles": [a["title"], b["title"]]})
+        write_json(CUR / "possible-duplicates.json", pairs)
+        return pairs
+
+    # --- the independent check ----------------------------------------------
+    def verdicts(self, rows):
+        by = {r["id"]: r for r in rows}
+        by.update({a: r for r in rows for a in r.get("aliases") or [] if a not in by})
+        for f in [*sorted(CUR.glob("verdicts-*.json")), CUR / "lead-verdicts.json"]:
+            for v in read_json(f, []) or []:
+                r = by.get(v.get("id"))
+                if r is None:
+                    print(f"note: {f.name}: no finding {v.get('id')}")
+                    continue
+                a = v.get("attacked")
+                if a == "refuted" and not str(v.get("refutation_scope") or "").strip():
+                    self.gap(f"verdict on {r['id']}", "called refuted without saying what was examined; kept as a finding")
+                    a = "partial"
+                if a not in ("confirmed", "partial", "refuted"):
+                    continue
+                r["attacked"] = a
+                why = str(v.get("why") or "")
+                r["notes"] = f"Independent check: {why}"[:400]
+                for k in ("preconditions", "postconditions"):
+                    if v.get(k):
+                        r[k] = v[k]
+                new = str(v.get("proposed_severity") or "").upper()
+                if a == "refuted":  # it keeps its rating, and is reported as disputed
+                    r["refutation_scope"] = str(v["refutation_scope"])[:400]
+                else:
+                    r.pop("refutation_scope", None)
+                    if new in RANK and new != r["severity"] and new != "INFO":
+                        r.setdefault("severity_history", []).append({
+                            "run_id": self.run, "severity": new, "reason": f"Independent check: {why or 're-rated'}"[:400],
+                            "reason_kind": "rescoped"})
+                        r["severity"] = new
+
+    # --- the last audit -------------------------------------------------------
+    def with_baseline(self, rows):
+        base = baseline.load(required=False)
+        if not base:
+            return rows
+        write_json(CUR / "baseline-used.json", base)
+        bidx, drift = composer.baseline_index(base)
+        status = defaultdict(list)
+        for f in sorted(CUR.glob("phase-05-known-*.json")):
+            for x in read_json(f, []) or []:
+                if isinstance(x, dict):
+                    status[x.get("id")].append(x)
+        recheck = {k.get("fingerprint") for k in read_json(CUR / "known-findings.json", {"findings": []})["findings"] if k.get("recheck")}
+        dismissed = {f["fingerprint"]: f for f in base.get("refuted_retained") or [] if f.get("dismissed_by_person") or
+                     str(f.get("refutation_scope", "")).startswith("Dismissed by")}
+        again, consumed = {}, set()
+        for r in sorted(rows, key=lambda r: r["fingerprint"] not in bidx):
+            if r["evidence_class"] == "heuristic_inventory" or r["category"] == "methodology":
+                continue
+            entry, fp, how = composer.match_baseline(r, bidx, drift, consumed)
+            if entry is not None and fp not in again and entry.get("evidence_class") not in ("heuristic_inventory", "governance"):
+                again[fp] = r
+            elif r["fingerprint"] in dismissed:
+                r.update(attacked="refuted", refutation_scope=dismissed[r["fingerprint"]].get("refutation_scope") or "Dismissed earlier")
+        out = [r for r in rows]
+        for f in base.get("findings_carryover") or []:
+            fp = f.get("fingerprint") or composer.fingerprint_of(f)
+            sev = f.get("severity") if f.get("severity") in RANK else "INFO"
+            fid = f.get("id") or fp
+            if f.get("evidence_class") in ("heuristic_inventory", "governance") or f.get("category") == "methodology":
+                if RANK[sev] >= RANK["HIGH"]:
+                    out.append(self.close(f, fp, fid, "rescoped", "Raised by a mechanical check or about the audit itself. "
+                                          "These are leads now, not findings."))
+                continue
+            said = [s for key in {fid, fp} for s in status.get(key, [])]
+            states = {s.get("status") for s in said}
+            proof = next((s for s in said if s.get("status") in ("fixed", "gone") and str(s.get("evidence") or "").strip()), None)
+            accepted = baseline.is_accepted(f)
+            if fp in again:
+                cur = again[fp]
+                cur["fingerprint"], cur["run_status"] = fp, "open"
+                cur["first_seen_at"] = f.get("first_seen_at") or base.get("created_at")
+                cur["severity_history"] = (f.get("severity_history") or []) + (cur.get("severity_history") or [])
+                if RANK[cur["severity"]] < RANK[sev] and not any(h["run_id"] == self.run for h in cur["severity_history"]):
+                    cur["severity"] = sev  # a lower rating needs a reason, and nobody gave one
+                if accepted:
+                    if fp in recheck:
+                        cur["run_status"] = "reopened"
+                    else:
+                        cur["run_status"], cur["lifecycle"] = "accepted", f["lifecycle"]
+                continue
+            if proof and not states & {"open", "accepted"}:
+                fixed = proof["status"] == "fixed"
+                row = self.close(f, fp, fid, "fix_commit" if fixed else "rescoped", str(proof["evidence"]))
+                if fixed:
+                    row["lifecycle"] = {"state": "verified" if proof.get("test") else "fixed", "fix_commit": self.head or None,
+                                        "verified_by_test": proof.get("test") or None}
+                out.append(row)
+                continue
+            row = {**f, "id": fid, "fingerprint": fp, "severity": sev}
+            for k, v in (("description", f.get("title")), ("owasp_ids", []), ("sources", [{"kind": "manual", "detail": "baseline"}]),
+                         ("confidence", "LIKELY"), ("evidence_class", "agent_judgement"), ("partition", "global"),
+                         ("category", "config"), ("cwe", "CWE-1007"), ("line", 1)):
+                row.setdefault(k, v)
+            row.pop("severity_computed", None)
+            line = next((s.get("line") for s in said if isinstance(s.get("line"), int) and s["line"] > 0), None)
+            if line:
+                row["line"] = line
+            seen = next((s.get("evidence") for s in said if s.get("status") == "open"), None)
+            if seen:
+                row["notes"] = f"Still open: {seen}"[:400]
+            row["run_status"] = "open"
+            if accepted:
+                row["run_status"] = "accepted"
+                if "open" in states and fp in recheck:
+                    row["run_status"] = "reopened"
+                    row["lifecycle"] = {"state": "open"}
+            elif (f.get("lifecycle") or {}).get("state") == "accepted":  # the date has passed
+                row["run_status"], row["lifecycle"] = "reopened", {"state": "open"}
+                row["notes"] = "The acceptance has expired. " + row.get("notes", "")
+                row["notes"] = row["notes"][:400]
+            if fp in recheck and not said:
+                self.gap(f"known finding {fid}", "it was due for a recheck and nobody reported on it; it stays open", [])
+            elif states & {"fixed", "gone"} and not proof:
+                self.gap(f"known finding {fid}", "called fixed without evidence; it stays open", [])
+            elif "open" in states and states & {"fixed", "gone"}:
+                self.gap(f"known finding {fid}", "two agents disagree on whether it is fixed; it stays open", [])
+            out.append(row)
+        return out
+
+    def close(self, f, fp, fid, kind, why):
+        row = {"id": fid, "fingerprint": fp, "title": f.get("title") or fid, "severity": "INFO", "confidence": f.get("confidence") or "LIKELY",
+               "evidence_class": "governance", "category": f.get("category") or "config", "partition": f.get("partition") or "global",
+               "file": norm_path(f.get("file")), "line": f.get("line") or 1, "cwe": f.get("cwe") or "CWE-1007",
+               "owasp_ids": f.get("owasp_ids") or [], "sources": [{"kind": "manual", "detail": "recheck"}],
+               "description": f"Was {f.get('severity')}. {why}"[:800], "run_status": "closed",
+               "severity_history": (f.get("severity_history") or []) + [
+                   {"run_id": self.run, "severity": "INFO", "reason": why[:400] or kind, "reason_kind": kind, "at": now(),
+                    **({"fix_commit": self.head} if kind == "fix_commit" and self.head else {})}]}
+        if f.get("first_seen_at"):
+            row["first_seen_at"] = f["first_seen_at"]
+        return row
+
+    # --- leads that repeat a finding ------------------------------------------
+    @staticmethod
+    def annex(rows, leads):
+        judged = [r for r in rows if r["evidence_class"] == "agent_judgement" and r["category"] != "methodology"
+                  and r.get("attacked") != "refuted" and r["run_status"] != "closed"]
+        for r in leads:
+            hit = [j for j in judged if j["file"] == r["file"] and (j["line"] == r["line"] or
+                   (j["cwe"] == r.get("cwe") and abs(j["line"] - r["line"]) <= 40))]
+            if hit:
+                r["annexed_to"] = min(hit, key=lambda j: (abs(j["line"] - r["line"]), -RANK[j["severity"]]))["id"]
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--final", action="store_true", help="record what is missing as gaps and go on")
+    a = ap.parse_args()
+    for n in ("05", "06"):
+        (CUR / f"phase-{n}.done").unlink(missing_ok=True)
+    m = Merge()
+    m.check_outputs()
+    rows, leads = m.load()
+    rows = m.dedupe(rows)
+    m.verdicts(rows)
+    taken = set()
+    for r in sorted(rows + leads, key=lambda r: (r["file"], r["line"], r["id"])):
+        r["fingerprint"] = fingerprint(r, taken)
+        taken.add(r["fingerprint"])
+    rows = m.with_baseline(rows)
+    m.verdicts([r for r in rows if r["run_status"] in ("open", "reopened") and not r.get("attacked")])
+    pairs = m.suggest(rows)
+    for r in rows:
+        # what was disproved or closed must not lend its effects to an attack chain
+        if r.get("attacked") == "refuted" or r["run_status"] == "closed":
+            r.pop("postconditions", None), r.pop("preconditions", None)
+        if r["run_status"] == "new" and RANK[r["severity"]] >= RANK["HIGH"] and r["evidence_class"] == "agent_judgement" \
+                and not r.get("attacked"):
+            m.gap(f"{r['severity']} finding {r['id']}", "nobody independent tried to disprove it")
+    m.annex(rows, leads)
+
+    for doc in (read_json(CUR / "phase-04-scanners/summary.json", {}) or {}).get("coverage_gaps") or []:
+        m.gap(doc["what"], doc["why"])
+    if not (CUR / "phase-04-scanners/summary.json").exists():
+        m.gap("scanners", "they did not run")
+    for g in (read_json(CUR / "inventory-gaps.json", []) or []) + (read_json(CUR / "extra-gaps.json", []) or []):
+        m.gap(g["what"], g["why"], g.get("areas") or [])
+        m.areas |= set(g.get("areas") or [])
+    ch = read_json(CUR / "changes.json", {}) or {}
+    if ch.get("without_area"):
+        m.gap("new source files", f"they belong to no area: {', '.join(ch['without_area'][:10])}")
+    write_json(CUR / "coverage-gaps.json", {"gaps": m.gaps, "areas": sorted(m.areas)})
+    write_jsonl(CUR / "phase-07-findings-annexed.jsonl", rows + leads)
+
+    live = [r for r in rows if r["run_status"] != "closed" and r.get("attacked") != "refuted" and r["category"] != "methodology"]
+    print(f"{len(live)} live findings " + str({s: n for s in SEVERITIES if (n := sum(r['severity'] == s for r in live))})
+          + f" | {sum(r.get('attacked') == 'refuted' for r in rows)} disputed | {len(leads)} leads | {len(m.gaps)} gaps")
+    if pairs:
+        print(f"{len(pairs)} possible duplicate pair(s) in possible-duplicates.json; join real ones in duplicates.json")
+    if m.repair:
+        print("\nCould still be repaired:")
+        for x in m.repair[:30]:
+            print("  " + x)
+        if not a.final:
+            return 3
+    for n in ("05", "06"):
+        (CUR / f"phase-{n}.done").write_text(now() + "\n")
+    r = subprocess.run([sys.executable, str(LIB / "validate-findings.py"), "--schema", str(LIB / "finding-schema.json"),
+                        "--require-evidence-discipline", str(CUR / "phase-07-findings-annexed.jsonl")], capture_output=True, text=True)
+    if r.returncode:
+        print("warning: the joined findings do not fully validate:\n" + (r.stdout + r.stderr)[-900:])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

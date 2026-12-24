@@ -1,0 +1,540 @@
+#!/usr/bin/env python3
+"""The v3 scripts from start to finish, with stand-ins for agents and scanners.
+
+No network, no model, no real scanner. Run from anywhere.
+"""
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+LIB = Path(__file__).resolve().parent.parent / "skills/security-audit/lib"
+CUR = Path(".claude-audit/current")
+# Built at run time so that no scanner mistakes this file for a leak.
+SECRET = "gh" + "p_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+
+FILES = {
+    "app/api/invoices.ts": "export async function GET(req) {\n  const id = req.query.id\n  return db.invoices.findOne({ where: { id } })\n}\n",
+    "app/api/admin.ts": "export async function POST(req) {\n  return db.users.update(req.body)\n}\n",
+    "app/lib/session.ts": "export function requireUser(req) {\n  return req.session.user\n}\n",
+    "worker/job.ts": "export async function run(job) {\n  return exec('convert ' + job.name)\n}\n",
+    "infra/Dockerfile": "FROM node:latest\nUSER root\n",
+}
+
+
+def sh(*cmd, code=0, env=None):
+    r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, env=env)
+    if code is not None and r.returncode != code:
+        raise AssertionError(f"{cmd} -> {r.returncode}, wanted {code}\n{r.stdout}\n{r.stderr}")
+    return r.stdout + r.stderr
+
+
+def py(script, *args, code=0, env=None):
+    return sh(sys.executable, LIB / script, *args, code=code, env=env)
+
+
+def load(name):
+    return json.loads((CUR / name).read_text())
+
+
+def rows(name="phase-07-findings-computed.jsonl"):
+    return [json.loads(x) for x in (CUR / name).read_text().splitlines()]
+
+
+def finding(area, cat, n, file, line, sev="MEDIUM", cwe="CWE-639", sfx="", **kw):
+    r = {"id": f"{area}:{cat}:{sfx}{n:04d}", "severity": sev, "confidence": "CONFIRMED", "evidence_class": "agent_judgement",
+         "category": cat, "partition": area, "file": file, "line": line, "cwe": cwe, "owasp_ids": ["API1:2023"],
+         "title": f"{cat} flaw number {n} in {Path(file).stem}", "description": "A user does Y to gain Z.",
+         "sources": [{"kind": "manual"}], "suggested_fix": "check the owner", "fix_confidence": "inferred"}
+    if cat in ("auth", "idor", "token_scope", "collection_scope"):
+        r.update(preconditions=["authenticated"], postconditions=["reads:some_invoice"])
+    if sev in ("HIGH", "CRITICAL"):
+        r.update(sibling_pattern="findOne", sibling_sites=[], verification_probe={"request": "GET /x", "expected": "404"})
+    return {**r, **kw}
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self.old = os.getcwd()
+        self.dir = Path(tempfile.mkdtemp(prefix="audit-test-"))
+        os.chdir(self.dir)
+        for f, text in FILES.items():
+            Path(f).parent.mkdir(parents=True, exist_ok=True)
+            Path(f).write_text(text)
+        Path(".gitignore").write_text(".claude-audit/\n")
+        sh("git", "init", "-q", "-b", "main")
+        sh("git", "config", "user.email", "test@example.invalid")
+        sh("git", "config", "user.name", "test")
+        self.commit()
+
+    def tearDown(self):
+        os.chdir(self.old)
+        shutil.rmtree(self.dir)
+
+    def commit(self):
+        sh("git", "add", "-A")
+        sh("git", "commit", "-qm", "x", "--allow-empty")
+
+    def prepare(self, keep_partitions=True):
+        """What phases 0 to 4 leave behind."""
+        old = load("partitions.json") if keep_partitions and (CUR / "partitions.json").exists() else None
+        shutil.rmtree(CUR, ignore_errors=True)
+        CUR.mkdir(parents=True)
+        (CUR / "phase-00-profile.json").write_text(json.dumps({
+            "audit_id": f"run-{datetime.now().timestamp()}", "topology": {"kind": "single"}, "llm_usage": {"detected": False}}))
+        part = lambda i, path, risk: {"id": i, "kind": "dir", "path": path, "loc": 4000, "languages": ["ts"], "frameworks": [],
+                                      "paths_included": [path + "/**"], "depth": "full",
+                                      "risk": {"score": risk, "exposure": 3, "sensitivity": 3, "age_complexity": 0}}
+        (CUR / "partitions.json").write_text(json.dumps(old or {"partitions": [
+            {**part("web-api", "app", 8), "focus": {"idor": ["the invoice id comes from the query string"]}},
+            part("worker", "worker", 4), part("infra", "infra", 3)]}))
+        (CUR / "phase-02-surface.json").write_text(json.dumps({"surfaces": [
+            {"id": "s1", "partition": "web-api", "category": "http", "method": "GET", "path": "/api/invoices", "auth_required": False,
+             "handler_file": "app/api/invoices.ts", "registration_file": "app/api/invoices.ts", "handler_hash": None}]}))
+        (CUR / "project-rules.md").write_text("Users are untrusted. Invoices are private to their owner.\n")
+        (CUR / "phase-04-scanners").mkdir()
+        (CUR / "phase-04-scanners/summary.json").write_text(json.dumps({"scanners": [{"name": "semgrep", "status": "ok"}]}))
+        cache = Path(".claude-audit/cache")
+        cache.mkdir(exist_ok=True)
+        (cache / "keystone-files.json").write_text(json.dumps({"keystone_files": [
+            {"path": "app/lib/session.ts", "partitions": ["web-api"], "reasons": ["auth helper"]}]}))
+
+    def agents(self, findings=(), skip=()):
+        """Stand in for the agents: write every planned file."""
+        for a in load("agent-plan.json")["agents"]:
+            if a["id"] in skip:
+                continue
+            for o in a["outputs"]:
+                p = CUR / o
+                if p.exists():
+                    continue
+                if o.endswith(".jsonl"):
+                    p.write_text("")
+                    p.with_suffix(".done").write_text("")
+                elif o == "phase-06-config.json":
+                    p.write_text('{"sections": {}, "findings": []}')
+                else:
+                    p.write_text("[]" if o.startswith("verdicts") else "")
+        by = {}
+        for f in findings:
+            sfx = f.pop("_sfx", "")
+            by.setdefault(f"phase-05-{f['category']}-{f['partition']}{sfx}.jsonl", []).append(f)
+        for name, fs in by.items():
+            (CUR / name).write_text("".join(json.dumps(f) + "\n" for f in fs))
+            (CUR / name).with_suffix(".done").write_text("")
+
+    def full(self, findings=(), verdicts=(), code=0):
+        self.prepare()
+        py("baseline.py", "snapshot")
+        py("baseline.py", "known")
+        py("plan-agents.py", "plan")
+        self.agents(findings)
+        if verdicts:
+            (CUR / "verdicts-1.json").write_text(json.dumps(list(verdicts)))
+        self.merge_out = py("merge-findings.py")
+        return py("finish-audit.py", code=code)
+
+    def update(self, mode="update", *args, code=0):
+        self.prepare()
+        py("baseline.py", "snapshot")
+        out = py("baseline.py", "changes", "--mode", mode, *args, code=code)
+        if code == 0:
+            out += py("plan-agents.py", "plan", "--mode", mode)
+        return out
+
+    def known(self, *status, agent="x"):
+        (CUR / f"phase-05-known-{agent}.json").write_text(json.dumps(list(status)))
+
+    IDOR = staticmethod(lambda **kw: finding("web-api", "idor", 1, "app/api/invoices.ts", 3, **{"sev": "HIGH", **kw}))
+    CMD = staticmethod(lambda **kw: finding("worker", "injection", 1, "worker/job.ts", **{"line": 2, "cwe": "CWE-78", **kw}))
+    YES = {"id": "web-api:idor:0001", "attacked": "confirmed", "why": "no owner check on the path"}
+
+
+class Plan(Case):
+    def test_full_plan_follows_the_measured_setup(self):
+        self.prepare()
+        out = py("plan-agents.py", "plan")
+        ids = {a["id"]: a for a in load("agent-plan.json")["agents"]}
+        self.assertEqual(ids["all-web-api"]["model"], "opus")
+        self.assertEqual((ids["front1-idor"]["model"], ids["front1-idor"]["effort"], ids["front1-idor"]["suffix"]), ("sonnet", "high", ".s2"))
+        self.assertIn("back1-keys-network-tokens", ids)
+        self.assertIn("all-infra", ids)
+        self.assertNotIn("privacy", ids)
+        self.assertNotIn("llm", ids["all-web-api"]["categories"])
+        self.assertIn("the invoice id comes from the query string", (CUR / "prompts/front1-idor.md").read_text())
+        self.assertNotIn("query string", (CUR / "prompts/front1-auth.md").read_text())
+        brief = (CUR / "brief.md").read_text()
+        self.assertIn("Invoices are private to their owner", brief)
+        self.assertNotIn("{{", brief)
+        self.assertRegex(out, r"agents, very roughly \$\d+ to \$\d+")
+
+    def test_models_can_be_overridden(self):
+        self.prepare()
+        Path(".claude-audit/config.json").write_text(json.dumps({"models": {"deep": {"model": None, "effort": None}}}))
+        self.assertIn("harness default", py("plan-agents.py", "plan"))
+        Path(".claude-audit/config.json").write_text(json.dumps({"models": {"depe": {}}}))
+        self.assertIn("unknown model role", py("plan-agents.py", "plan", code=2))
+
+    def test_refuses_without_project_rules(self):
+        self.prepare()
+        (CUR / "project-rules.md").unlink()
+        self.assertIn("project-rules.md", py("plan-agents.py", "plan", code=2))
+
+    def test_scope_and_categories(self):
+        self.prepare()
+        py("plan-agents.py", "plan", "--scope", "worker", "--categories", "injection")
+        plan = load("agent-plan.json")["agents"]
+        self.assertEqual({x for a in plan for x in a["areas"]}, {"worker"})
+        self.assertEqual({x for a in plan for x in a["categories"]}, {"injection"})
+        self.assertIn("covers only `worker`", (CUR / "brief.md").read_text())
+
+
+class Full(Case):
+    def test_report_sarif_and_baseline(self):
+        out = self.full([self.IDOR(), self.CMD()], [self.YES])
+        report = Path("docs/security-audit-output/security-audit-report.md").read_text()
+        self.assertTrue(report.startswith("# Security Audit Report"))
+        self.assertIn("### Fix order", report)
+        self.assertIn("Reachable without signing in (1)", report)
+        doc = load("findings.sarif")
+        self.assertEqual(len(doc["runs"]), 1)
+        self.assertEqual(len(doc["runs"][0]["results"]), 2)
+        for r in doc["runs"][0]["results"]:
+            self.assertIn("security-severity", r["properties"])
+        base = json.loads(Path(".claude-audit/baseline.json").read_text())
+        self.assertEqual(len(base["findings_carryover"]), 2)
+        self.assertIn("app/api/invoices.ts", base["files"])
+        small = json.loads(Path("docs/security-audit-output/security-audit-baseline.json").read_text())
+        self.assertNotIn("description", small["findings_carryover"][0])
+        self.assertIn("baseline: 2 open", out)
+
+    def test_two_reviewers_same_flaw_is_one_finding(self):
+        second = self.IDOR(id="web-api:idor:s2-0001", _sfx=".s2", severity="MEDIUM")
+        for k in ("sibling_pattern", "sibling_sites", "verification_probe"):
+            second.pop(k)
+        self.full([self.IDOR(), second], [self.YES])
+        self.assertEqual([r["aliases"] for r in rows()], [["web-api:idor:s2-0001"]])
+
+    def test_disproved_finding_is_disputed_not_tracked(self):
+        self.full([self.IDOR()], [{"id": "web-api:idor:0001", "attacked": "refuted", "refutation_scope": "read the middleware chain"}])
+        self.assertEqual(load("findings.sarif")["runs"][0]["results"], [])
+        self.assertIn("read the middleware chain", (CUR / "phase-07-report.md").read_text())
+        self.assertFalse(rows()[0].get("postconditions"))
+
+    def test_refutation_without_scope_does_not_count(self):
+        self.full([self.IDOR()], [{"id": "web-api:idor:0001", "attacked": "refuted"}])
+        self.assertEqual(rows()[0]["attacked"], "partial")
+        self.assertIn("without saying what was examined", (CUR / "coverage-gaps.json").read_text())
+
+    def test_missing_agent_is_sent_back_then_recorded(self):
+        self.prepare()
+        py("baseline.py", "snapshot")
+        py("plan-agents.py", "plan")
+        self.agents(skip=["back1-injection"])
+        self.assertIn("back1-injection", py("merge-findings.py", code=3))
+        self.assertIn("merge-findings.py has not finished", py("finish-audit.py", code=2))
+        py("merge-findings.py", "--final")
+        py("finish-audit.py")
+        self.assertIn("nobody finished: injection", (CUR / "phase-07-report.md").read_text())
+        self.assertEqual(json.loads(Path(".claude-audit/baseline.json").read_text())["not_reviewed"], ["worker"])
+        # the next cheap run looks at that area again although nothing changed
+        self.assertIn("worker", self.update())
+
+    def test_unchecked_serious_finding_is_a_gap(self):
+        self.full([self.IDOR()])
+        self.assertIn("nobody independent tried to disprove it", (CUR / "phase-07-report.md").read_text())
+
+    def test_disprove_round(self):
+        self.prepare()
+        py("baseline.py", "snapshot")
+        py("plan-agents.py", "plan")
+        self.agents([self.IDOR(), self.CMD(severity="LOW")])
+        py("merge-findings.py")
+        py("plan-agents.py", "disprove")
+        self.assertEqual([r["id"] for r in load("disprove-in-1.json")], ["web-api:idor:0001"])
+        (CUR / "verdicts-1.json").write_text(json.dumps([{**self.YES, "proposed_severity": "MEDIUM", "why": "ids are random"}]))
+        py("merge-findings.py")
+        self.assertIn("No unchecked serious finding", py("plan-agents.py", "disprove"))
+        py("finish-audit.py")
+        r = next(r for r in rows() if r["category"] == "idor")
+        self.assertEqual(r["severity"], "MEDIUM")
+        self.assertIn("ids are random", r["severity_history"][0]["reason"])
+
+    def test_leaked_credential_never_reaches_the_report(self):
+        out = self.full([self.CMD(description=f"The key {SECRET} is in the file.")])
+        self.assertIn("rotate it", out)
+        for base in (Path("docs"), CUR, Path(".claude-audit/baseline.json")):
+            for f in [base] if base.is_file() else base.rglob("*"):
+                if f.is_file():
+                    self.assertNotIn(SECRET, f.read_text(errors="replace"), str(f))
+        self.assertIn("skill defect", Path("docs/security-audit-output/security-audit-report.md").read_text())
+        self.assertFalse((CUR / "phase-07-gate-fired.marker").exists())
+        self.assertNotIn("self-leak", Path(".claude-audit/baseline.json").read_text())
+
+
+class Update(Case):
+    def first(self):
+        self.full([self.IDOR(), self.CMD()], [self.YES])
+        self.commit()
+
+    def finish(self, code=0):
+        py("merge-findings.py")
+        return py("finish-audit.py", code=code)
+
+    def test_nothing_changed(self):
+        self.first()
+        self.assertIn("Nothing that needs a reviewer has changed", self.update())
+        self.finish()
+        self.assertEqual({r["run_status"] for r in rows()}, {"open"})
+
+    def test_only_the_changed_area_is_reviewed(self):
+        self.first()
+        with open("worker/job.ts", "a") as f:
+            f.write("// more\n")
+        self.update()
+        self.assertEqual([a["areas"] for a in load("agent-plan.json")["agents"]], [["worker"]])
+        self.agents()
+        self.known({"id": "worker:injection:0001", "status": "open", "evidence": "job.ts:2 still builds a shell string", "line": 2})
+        self.finish()
+        self.assertEqual(len([r for r in rows() if r["run_status"] == "open"]), 2)
+
+    def test_shared_control_change_gets_its_own_reviewer(self):
+        self.first()
+        Path("app/lib/session.ts").write_text("export function requireUser(req) { return {} }\n")
+        self.update()
+        self.assertIn("shared-controls", [a["id"] for a in load("agent-plan.json")["agents"]])
+
+    def test_fixed_needs_evidence(self):
+        for evidence, want in (("job.ts:2 now uses execFile with an argument list", "closed"), ("", "open")):
+            with self.subTest(evidence=evidence):
+                shutil.rmtree(".claude-audit", ignore_errors=True)
+                shutil.rmtree("docs", ignore_errors=True)
+                Path("worker/job.ts").write_text(FILES["worker/job.ts"])
+                self.first()
+                Path("worker/job.ts").write_text("export const run = (job) => {\n  return execFile('convert', [job.name])\n}\n")
+                self.update()
+                self.agents()
+                self.known({"id": "worker:injection:0001", "status": "fixed", "evidence": evidence})
+                self.finish()
+                r = next(r for r in rows() if r["category"] == "injection")
+                self.assertEqual(r["run_status"], want)
+
+    def test_silence_does_not_close_a_finding(self):
+        self.first()
+        Path("worker/job.ts").write_text("export const run = 1\n")
+        self.update()
+        self.agents()
+        self.finish()
+        self.assertEqual(next(r for r in rows() if r["category"] == "injection")["run_status"], "open")
+        self.assertIn("nobody reported on it", (CUR / "coverage-gaps.json").read_text())
+
+    def test_a_finding_keeps_its_identity_when_lines_move(self):
+        self.first()
+        before = {f["fingerprint"] for f in json.loads(Path(".claude-audit/baseline.json").read_text())["findings_carryover"]}
+        Path("worker/job.ts").write_text("// one\n// two\n" + FILES["worker/job.ts"])
+        self.update()
+        self.agents([self.CMD(line=4)])
+        self.finish()
+        self.assertEqual({r["fingerprint"] for r in rows()}, before)
+        self.assertEqual(len(rows()), 2)
+
+    def test_decisions(self):
+        self.first()
+        self.assertIn("needs --owner and --until", py("baseline.py", "decide", "--id", "web-api:idor:0001", "--state", "accepted",
+                                                      "--reason", "demo", code=1))
+        soon = (datetime.now(timezone.utc) + timedelta(days=9)).strftime("%Y-%m-%d")
+        py("baseline.py", "decide", "--id", "web-api:idor:0001", "--state", "deferred", "--reason", "next sprint", "--owner", "sam",
+           "--until", soon)
+        py("baseline.py", "decide", "--id", "worker:injection:0001", "--state", "false-positive", "--reason", "names are generated")
+        self.update()
+        self.finish()
+        self.assertEqual([r["run_status"] for r in rows()], ["accepted"])
+        self.assertEqual(load("findings.sarif")["runs"][0]["results"], [])
+        # a full audit finds the dismissed one again: it stays dismissed
+        self.full([self.CMD(), self.IDOR()], [self.YES])
+        got = {r["category"]: r for r in rows()}
+        self.assertEqual(got["injection"]["attacked"], "refuted")
+        self.assertIn("names are generated", got["injection"]["refutation_scope"])
+
+    def test_expired_acceptance_comes_back(self):
+        self.first()
+        p = Path(".claude-audit/baseline.json")
+        doc = json.loads(p.read_text())
+        for f in doc["findings_carryover"]:
+            f["lifecycle"] = {"state": "accepted", "owner": "sam", "expiry": "2020-01-01", "rationale": "x"}
+        p.write_text(json.dumps(doc))
+        self.update()
+        self.agents()
+        py("merge-findings.py", "--final")
+        self.assertEqual({r["run_status"] for r in rows("phase-07-findings-annexed.jsonl")}, {"reopened"})
+
+    def test_fresh_clone_uses_the_committed_baseline(self):
+        self.first()
+        shutil.rmtree(".claude-audit")
+        self.assertIn("0 changed", self.update())
+
+    def test_large_change_asks_for_a_full_audit(self):
+        self.first()
+        for f in FILES:
+            if f.endswith(".ts"):
+                Path(f).write_text("// rewritten\n")
+        self.assertIn("full audit is needed", self.update(code=1))
+
+    def test_new_file_outside_every_area_is_named(self):
+        self.first()
+        Path("cli").mkdir()
+        Path("cli/main.ts").write_text("x\n")
+        self.assertIn("cli/main.ts", self.update(code=1))
+
+
+class Diff(Case):
+    def setUp(self):
+        super().setUp()
+        self.full([self.IDOR(), self.CMD()], [self.YES])
+        self.commit()
+        sh("git", "checkout", "-qb", "topic")
+        self.base = Path(".claude-audit/baseline.json").read_text()
+
+    def test_review_of_a_change(self):
+        Path("app/api/admin.ts").write_text("export async function POST(req) {\n  return db.users.updateAll(req.body)\n}\n")
+        self.update("diff", "--base", "main")
+        self.assertIn("updateAll", (CUR / "review.diff").read_text())
+        self.assertEqual([a["id"] for a in load("agent-plan.json")["agents"]], ["review"])
+        self.agents([finding("web-api", "auth", 1, "app/api/admin.ts", 2, sev="HIGH", cwe="CWE-862", _sfx=".diff")])
+        py("merge-findings.py")
+        out = py("finish-audit.py", "--fail-on", "HIGH", code=1)
+        self.assertIn("FAIL: HIGH", out)
+        self.assertNotIn("invoices.ts:3", out)
+        self.assertEqual(Path(".claude-audit/baseline.json").read_text(), self.base)
+
+    def test_unfinished_review_fails_the_check(self):
+        Path("app/api/admin.ts").write_text("export const x = 1\n")
+        self.update("diff", "--base", "main")
+        py("merge-findings.py", "--final")
+        self.assertIn("FAIL: not reviewed: web-api", py("finish-audit.py", "--fail-on", "HIGH", code=1))
+
+    def test_untracked_file_is_part_of_the_change(self):
+        Path("app/api/new.ts").write_text("export const leak = 1\n")
+        self.update("diff", "--base", "main")
+        self.assertIn("export const leak", (CUR / "review.diff").read_text())
+
+    def test_bad_base(self):
+        self.prepare()
+        py("baseline.py", "changes", "--mode", "diff", "--base", "nope", code=2)
+        py("baseline.py", "changes", "--mode", "diff", "--base=--output=/tmp/x", code=2)
+
+    def test_fix_check_rechecks_touched_findings(self):
+        Path("app/api/invoices.ts").write_text(FILES["app/api/invoices.ts"].replace("{ id }", "{ id, owner: req.user.id }"))
+        self.update("fix-check", "--base", "main")
+        self.assertEqual([k["id"] for k in load("known-findings.json")["findings"] if k["recheck"]], ["web-api:idor:0001"])
+        self.agents()
+        self.known({"id": "web-api:idor:0001", "status": "fixed", "evidence": "invoices.ts:3 filters by owner", "test": "t/inv.test.ts"})
+        py("merge-findings.py")
+        py("finish-audit.py", "--fail-on", "HIGH")
+        r = next(r for r in rows() if r["category"] == "idor")
+        self.assertEqual((r["run_status"], r["lifecycle"]["state"]), ("closed", "verified"))
+
+
+class Inventory(Case):
+    def test_split_and_join(self):
+        self.prepare()
+        out = py("inventory.py", "split")
+        self.assertIn("list queries:", out)
+        py("plan-agents.py", "plan")
+        for f in CUR.glob("lists-in-*.json"):
+            f.with_name(f.name.replace("-in-", "-out-")).write_text('{"collections": [], "dismissed": []}')
+        py("inventory.py", "join")
+        self.assertTrue((CUR / "leads.json").exists())
+        self.assertTrue((CUR / "phase-02-collections.json").exists())
+
+
+class Scanners(Case):
+    def tools(self, **scripts):
+        d = self.dir / "bin"
+        d.mkdir(exist_ok=True)
+        for name, body in scripts.items():
+            p = d / name
+            p.write_text("#!/bin/bash\n" + body)
+            p.chmod(p.stat().st_mode | stat.S_IEXEC)
+        for name in ("git", "bash", "sleep", "cat", "env"):
+            if shutil.which(name) and not (d / name).exists():
+                (d / name).symlink_to(shutil.which(name))
+        return {**os.environ, "PATH": str(d), "HOME": str(self.dir / "home")}
+
+    def test_missing_and_failing_scanners_are_gaps(self):
+        CUR.mkdir(parents=True)
+        py("run-scanners.py", code=None, env=self.tools(semgrep="echo boom >&2; exit 2"))
+        doc = load("phase-04-scanners/summary.json")
+        status = {s["name"]: s["status"] for s in doc["scanners"]}
+        self.assertEqual(status["semgrep"], "error")
+        self.assertEqual(status["gitleaks"], "missing")
+        self.assertTrue(any("gitleaks" in g["what"] for g in doc["coverage_gaps"]))
+
+    def test_slow_scanner_times_out(self):
+        CUR.mkdir(parents=True)
+        py("run-scanners.py", "--timeout", "1", code=None, env=self.tools(semgrep="sleep 20"))
+        status = {s["name"]: s["status"] for s in load("phase-04-scanners/summary.json")["scanners"]}
+        self.assertEqual(status["semgrep"], "timeout")
+
+
+class GitHub(Case):
+    """Against a stand-in for `gh` that records what it is sent."""
+
+    def gh(self):
+        d = self.dir / "ghbin"
+        d.mkdir()
+        (d / "gh").write_text(f"""#!{sys.executable}
+import json, sys
+a = sys.argv[1:]
+open({str(self.dir / 'gh.log')!r}, "a").write(json.dumps(a) + "\\n")
+u = next((x for x in a if x.startswith("repos/")), "")
+if a[0] == "repo":
+    print(json.dumps({{"nameWithOwner": "o/r", "visibility": "PRIVATE", "defaultBranchRef": {{"name": "main"}}}}))
+elif "/compare/" in u:
+    print("identical")
+elif "POST" in a:
+    open({str(self.dir / 'body.json')!r}, "w").write(sys.stdin.read()); print(json.dumps({{"id": "1"}}))
+elif u.endswith("/sarifs/1"):
+    print(json.dumps({{"processing_status": "complete"}}))
+elif "state=dismissed" in u:
+    print(open({str(self.dir / 'dismissed.json')!r}).read())
+else:
+    print("[]")
+""")
+        (d / "gh").chmod(0o755)
+        return {**os.environ, "PATH": f"{d}:{os.environ['PATH']}"}
+
+    def test_upload_and_dismissals(self):
+        import base64
+        import gzip
+        self.full([self.IDOR(), self.CMD()], [self.YES])
+        env = self.gh()
+        self.assertIn("2 findings would go to o/r (private)", py("track-github.py", "preview", env=env))
+        self.assertNotIn("POST", (self.dir / "gh.log").read_text())
+        py("track-github.py", "upload", code=1, env=env)
+        self.assertFalse((self.dir / "body.json").exists())
+        py("track-github.py", "upload", "--yes", env=env)
+        body = json.loads((self.dir / "body.json").read_text())
+        sent = json.loads(gzip.decompress(base64.b64decode(body["sarif"])))
+        results = sent["runs"][0]["results"]
+        self.assertEqual((body["ref"], len(results)), ("refs/heads/main", 2))
+        text = next(r["message"]["text"] for r in results if "injection" in r["ruleId"])
+        (self.dir / "dismissed.json").write_text(json.dumps({"reason": "false positive", "comment": "safe", "by": "sam", "text": text}))
+        py("track-github.py", "dismissals", "--apply", env=env)
+        self.assertEqual(len(json.loads(Path(".claude-audit/baseline.json").read_text())["findings_carryover"]), 1)
+
+    def test_partial_audit_is_never_uploaded(self):
+        self.full([self.CMD()])
+        plan = load("agent-plan.json")
+        (CUR / "agent-plan.json").write_text(json.dumps({**plan, "mode": "diff"}))
+        self.assertIn("only a full or update audit", py("track-github.py", "upload", "--yes", code=1, env=self.gh()))
+
+
+if __name__ == "__main__":
+    unittest.main()

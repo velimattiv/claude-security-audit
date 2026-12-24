@@ -496,9 +496,12 @@ def parse_ts(s):
     if not s:
         return None
     try:
-        return datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+        t = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
     except ValueError:
         return None
+    # A plain date such as an acceptance's `expiry` has no zone. Read it as UTC;
+    # comparing it with an aware time would crash the gate.
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
 
 
 # --- R1 + R3: capability composition ----------------------------------------

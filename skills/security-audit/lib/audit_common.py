@@ -1,0 +1,185 @@
+"""Helpers shared by the v3 audit scripts. Standard library only.
+
+Every script runs from the root of the repository being audited.
+"""
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+LIB = Path(__file__).resolve().parent
+SKILL = LIB.parent
+AUDIT = Path(".claude-audit")
+CUR = AUDIT / "current"
+SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]
+RANK = {s: len(SEVERITIES) - i for i, s in enumerate(SEVERITIES)}
+
+
+def die(message, code=2):
+    print(f"ERROR: {message}", file=sys.stderr)
+    sys.exit(code)
+
+
+def now():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_time(value):
+    try:
+        t = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def version():
+    return (SKILL / "VERSION").read_text().strip()
+
+
+def load_sibling(filename):
+    """Import a script whose name has a dash in it."""
+    name = filename.replace("-", "_").removesuffix(".py")
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, LIB / filename)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def read_json(path, default=None, required=False):
+    path = Path(path)
+    if not path.exists():
+        if required:
+            die(f"{path} is missing")
+        return default
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        die(f"cannot read {path}: {e}")
+
+
+def write_text(path, text):
+    """Write through a temporary file, so a crash never leaves half a file."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def write_json(path, doc):
+    write_text(path, json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
+
+
+def write_jsonl(path, rows):
+    write_text(path, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+
+
+def read_jsonl(path):
+    """-> (rows, problems). A bad line is reported, never dropped silently."""
+    rows, problems = [], []
+    for n, line in enumerate(Path(path).read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError as e:
+            problems.append(f"line {n}: not JSON ({e})")
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+        else:
+            problems.append(f"line {n}: not an object")
+    return rows, problems
+
+
+def norm_path(p):
+    return re.sub(r"^(?:\./)+", "", str(p or ""))
+
+
+def git(*args):
+    r = subprocess.run(["git", *args], capture_output=True, text=True)
+    return r.stdout if r.returncode == 0 else None
+
+
+def repo_files():
+    """Tracked files plus untracked files git does not ignore."""
+    out = git("ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    if out is None:
+        die("not a git repository")
+    return sorted({f for f in out.split("\0") if f and os.path.isfile(f)
+                   and not f.startswith(str(AUDIT) + "/")})
+
+
+def file_hash(path):
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()[:16]
+    except OSError:
+        return None
+
+
+def output_dir():
+    cfg = read_json(AUDIT / "config.json", {}) or {}
+    return cfg.get("output_dir") or "docs/security-audit-output"
+
+
+def config():
+    return read_json(AUDIT / "config.json", {}) or {}
+
+
+class Partitions:
+    """partitions.json, with path matching."""
+
+    def __init__(self, path=CUR / "partitions.json", rows=None):
+        self.rows = rows if rows is not None else read_json(path, required=True)["partitions"]
+        glob = load_sibling("validate-partition-coverage.py").glob_to_re
+        self._rx = [(p, [glob(g) for g in p.get("paths_included") or []],
+                     [glob(g) for g in p.get("paths_excluded") or []]) for p in self.rows]
+
+    def of(self, path):
+        """The partition holding this file: the riskiest one when several match."""
+        path = norm_path(path)
+        hits = [p for p, inc, exc in self._rx
+                if any(r.match(path) for r in inc) and not any(r.match(path) for r in exc)]
+        return max(hits, key=risk_score) if hits else None
+
+    def ids(self):
+        return [p["id"] for p in self.rows]
+
+
+def risk_score(p):
+    if isinstance(p.get("risk"), dict):
+        return p["risk"].get("score", 0)
+    return p.get("risk_score", 0) or 0
+
+
+def severity(row):
+    return row.get("severity_computed") or row.get("severity") or "INFO"
+
+
+def fingerprint(row, taken=None):
+    """Identity that survives line moves: the flagged line's text, not its number.
+
+    `taken` maps fingerprints already used in this run to their row, so two
+    identical lines in one file still get different identities.
+    """
+    path = norm_path(row.get("file"))
+    text = ""
+    try:
+        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
+        text = re.sub(r"\s+", " ", lines[int(row["line"]) - 1]).strip()
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        pass
+    base = f"{path}|{row.get('cwe')}|{row.get('category')}|{text or 'title:' + str(row.get('title'))}"
+    for n in range(1000):
+        fp = hashlib.sha1((base + (f"|{n}" if n else "")).encode()).hexdigest()[:12]
+        if taken is None or fp not in taken:
+            return fp
+    die("could not derive a unique fingerprint")

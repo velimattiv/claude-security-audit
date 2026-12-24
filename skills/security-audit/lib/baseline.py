@@ -1,0 +1,366 @@
+#!/usr/bin/env python3
+"""What changed since the last audit, what was found then, and what was decided.
+
+  baseline.py snapshot                  hash every file, at the start of an audit
+  baseline.py changes --mode update     compare with the last audit
+  baseline.py changes --mode diff --base origin/main
+  baseline.py decide --id ID --state accepted|deferred|false-positive
+                     --reason TEXT [--owner NAME] [--until YYYY-MM-DD]
+  baseline.py list                      open findings, and decisions
+  baseline.py write                     save this run (finish-audit.py calls it)
+
+`changes` compares file contents, not commits, so it survives squash merges and
+rebases. It writes changes.json and known-findings.json; for a diff also
+review.diff.
+"""
+import argparse
+import re
+import subprocess
+import sys
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from audit_common import (AUDIT, CUR, LIB, RANK, Partitions, die, file_hash, git, load_sibling,  # noqa: E402
+                          norm_path, now, output_dir, parse_time, read_json, read_jsonl, repo_files, risk_score,
+                          severity, version, write_json)
+
+FULL = AUDIT / "baseline.json"
+MAX_AGE_DAYS = 90
+CONFIG_RX = re.compile(r"(^|/)(nginx|caddy|apache|httpd)[^/]*$|\.config\.\w+$|(^|/)config/|(^|/)Dockerfile|docker-compose|"
+                       r"^\.github/workflows/|\.(tf|bicep|bicepparam)$|(^|/)(k8s|helm|deploy)/", re.I)
+# What a later run needs. The committed copy leaves descriptions out.
+PRUNED = ("id", "fingerprint", "title", "severity", "severity_asserted", "severity_computed", "confidence", "evidence_class",
+          "category", "cwe", "file", "line", "partition", "first_seen_at", "severity_history", "lifecycle", "rule_family")
+
+
+def pruned_path():
+    return Path(output_dir()) / "security-audit-baseline.json"
+
+
+def load(required=True):
+    """The full local baseline, or the committed one on a fresh clone. Newest wins."""
+    docs = [read_json(p) for p in (FULL, pruned_path(), Path("docs/security-audit-baseline.json")) if p.exists()]
+    if not docs:
+        if required:
+            die("no baseline: run a full audit first", 1)
+        return None
+    best = max(docs, key=lambda d: parse_time(d.get("created_at")) or datetime.min.replace(tzinfo=timezone.utc))
+    # same run in both places: the full copy, listed first, has more detail
+    return next(d for d in docs if d.get("created_at") == best.get("created_at"))
+
+
+def snapshot():
+    files = {f: file_hash(f) for f in repo_files()}
+    write_json(CUR / "file-hashes.json", {"at": now(), "git_head": (git("rev-parse", "HEAD") or "").strip(), "files": files})
+    print(f"{len(files)} files recorded")
+
+
+def is_accepted(f, at=None):
+    lc = f.get("lifecycle") or {}
+    until = parse_time(lc.get("expiry"))
+    return lc.get("state") == "accepted" and (until is None or until > (at or datetime.now(timezone.utc)))
+
+
+def compare(base):
+    """-> (changed, added, removed) paths, or a reason why that is unknown."""
+    cur = read_json(CUR / "file-hashes.json", required=True)["files"]
+    if base.get("files"):
+        old = base["files"]
+        return ([f for f in cur if f in old and old[f] != cur[f]], [f for f in cur if f not in old],
+                [f for f in old if f not in cur]), None
+    out = git("diff", "--name-status", "--no-renames", "-z", base.get("git_head") or "none", "--")
+    if out is None:  # a v2 baseline has no file hashes
+        return None, "the baseline has no file hashes and its commit is not in this clone"
+    parts = [x for x in out.split("\0") if x]
+    got = {"M": [], "A": [], "D": [], "T": []}
+    for st, f in zip(parts[::2], parts[1::2]):
+        got.setdefault(st[0], []).append(f)
+    return (got["M"] + got["T"], got["A"], got["D"]), None
+
+
+def changes(mode, base_ref):
+    base = load(required=mode == "update")
+    if not (CUR / "file-hashes.json").exists():
+        snapshot()
+    full_needed, doc = [], {"mode": mode, "generated_at": now()}
+    if mode in ("diff", "fix-check"):
+        if not base_ref:
+            die("--base is needed, for example --base origin/main")
+        if str(base_ref).startswith("-") or git("rev-parse", "--verify", "--quiet", f"{base_ref}^{{commit}}") is None:
+            die(f"unknown commit or branch: {base_ref}")
+        mb = (git("merge-base", base_ref, "HEAD") or "").strip()
+        if not mb:
+            die(f"no common history with {base_ref}; fetch more commits (fetch-depth: 0)")
+        names = [x for x in (git("diff", "--name-status", "--no-renames", "-z", mb, "--") or "").split("\0") if x]
+        pairs = list(zip(names[::2], names[1::2]))
+        # files not committed yet are part of the change too
+        fresh = [f for f in (git("ls-files", "-z", "--others", "--exclude-standard") or "").split("\0")
+                 if f and not f.startswith(".claude-audit/")]
+        delta = ([f for s, f in pairs if s[0] in "MT"], [f for s, f in pairs if s[0] == "A"] + fresh,
+                 [f for s, f in pairs if s[0] == "D"])
+        patch = git("diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--unified=10", mb, "--") or ""
+        for f in fresh:
+            r = subprocess.run(["git", "diff", "--no-index", "--no-ext-diff", "--no-textconv", "--", "/dev/null", f],
+                               capture_output=True, text=True, errors="replace")
+            patch += r.stdout
+        (CUR / "review.diff").write_text(patch, encoding="utf-8")
+        doc["baseline_commit"] = mb
+    else:
+        delta, why = compare(base)
+        if why:
+            full_needed.append(why)
+            delta = ([], [], [])
+        doc["baseline_commit"] = base.get("git_head")
+        age = datetime.now(timezone.utc) - (parse_time(base.get("created_at")) or datetime.now(timezone.utc))
+        last_full = parse_time(base.get("last_full_audit") or base.get("created_at"))
+        if last_full and datetime.now(timezone.utc) - last_full > timedelta(days=MAX_AGE_DAYS):
+            doc["advice"] = f"the last full audit was {(datetime.now(timezone.utc) - last_full).days} days ago"
+        doc["baseline_age_days"] = age.days
+    changed, added, removed = ([norm_path(f) for f in x] for x in delta)
+
+    if not (CUR / "partitions.json").exists():
+        rows = (base or {}).get("partition_manifest") or []
+        if not rows or not rows[0].get("paths_included"):
+            die("write partitions.json first (phase 1); the baseline does not carry one")
+        write_json(CUR / "partitions.json", {"schema_version": 2, "skill_version": version(), "audit_id": "from-baseline",
+                                             "generated_at": now(), "notes": ["copied from the baseline"], "partitions": rows,
+                                             "deep_dive_budget": {"top_n": max(1, len(rows)), "full_depth_count": len(rows),
+                                                                  "inventory_only_count": 0}})
+    P = Partitions()
+    ext = tuple(load_sibling("validate-partition-coverage.py")._SOURCE_EXT)
+    source = [f for f in read_json(CUR / "file-hashes.json")["files"] if f.endswith(ext)]
+    touched_source = [f for f in changed + added if f.endswith(ext)]
+    if mode == "update" and source and len(touched_source) > 0.4 * len(source):
+        full_needed.append(f"{len(touched_source)} of {len(source)} source files changed")
+    homeless = [f for f in touched_source if P.of(f) is None]
+    keys = {k["path"]: k for k in (base or {}).get("keystone_files") or []}
+    for k in (read_json(AUDIT / "cache/keystone-files.json", {}) or {}).get("keystone_files") or []:
+        keys.setdefault(k["path"], k)
+    touched = set(changed) | set(added) | set(removed)
+    shared = [{"path": f, "used_by": keys[f].get("partitions") or [], "removed": f in set(removed)}
+              for f in sorted(touched) if f in keys and f.endswith(ext)]
+    areas = {P.of(f)["id"] for f in touched if P.of(f)}
+
+    known = []
+    for f in (base or {}).get("findings_carryover") or []:
+        if f.get("evidence_class") in ("heuristic_inventory", "governance") or f.get("category") == "methodology":
+            continue
+        places = {norm_path(f.get("file"))} | {norm_path(s.get("file")) for s in f.get("sibling_sites") or []}
+        moved = P.of(f.get("file"))
+        accepted = is_accepted(f)
+        was_accepted = (f.get("lifecycle") or {}).get("state") == "accepted"
+        row = {k: f[k] for k in ("id", "fingerprint", "title", "description", "severity", "category", "cwe", "file", "line",
+                                 "suggested_fix", "sibling_sites", "verification_probe") if f.get(k) is not None}
+        row.setdefault("id", f["fingerprint"])
+        row["partition"] = moved["id"] if moved else f.get("partition")
+        row["decision"] = (f.get("lifecycle") or {}) if accepted else None
+        if mode == "fix-check":
+            row["recheck"] = not accepted and bool(places & touched)
+        else:
+            row["recheck"] = bool(places & touched) or (was_accepted and not accepted) or (
+                mode == "update" and not accepted and row["partition"] in areas)
+        known.append(row)
+    for f in (base or {}).get("refuted_retained") or []:
+        place = P.of(f.get("file"))
+        if place and place["id"] in areas:
+            known.append({"id": f.get("id"), "title": f.get("title"), "file": f.get("file"), "line": f.get("line"),
+                          "partition": place["id"], "category": f.get("category"), "status": "disproved earlier",
+                          "why": f.get("refutation_scope"), "recheck": False})
+    doc.update(changed=changed, added=added, removed=removed, areas=sorted(areas), without_area=homeless, shared_controls=shared,
+               config_changed=[f for f in sorted(touched) if CONFIG_RX.search(f)],
+               not_reviewed_last_time=[a for a in (base or {}).get("not_reviewed") or [] if a in P.ids()] if mode == "update" else [],
+               full_audit_needed=full_needed)
+    write_json(CUR / "changes.json", doc)
+    write_json(CUR / "known-findings.json", {"findings": known})
+    print(f"{len(changed)} changed, {len(added)} new, {len(removed)} removed files in {len(areas)} areas | "
+          f"{len(shared)} shared controls | {sum(bool(k['recheck']) for k in known)} of {len(known)} known findings to recheck")
+    if doc.get("advice"):
+        print(f"note: {doc['advice']}; consider a full audit")
+    if homeless:
+        print("new source files belong to no area, add them to partitions.json and run this again:\n  " + "\n  ".join(homeless[:20]))
+    if full_needed:
+        print("A full audit is needed: " + "; ".join(full_needed))
+    return 1 if homeless or full_needed else 0
+
+
+def known_for_full():
+    """Before a full audit with a baseline: every open finding is rechecked."""
+    base = load(required=False)
+    if not base:
+        return
+    P = Partitions()
+    out = []
+    for f in base.get("findings_carryover") or []:
+        if f.get("evidence_class") in ("heuristic_inventory", "governance") or f.get("category") == "methodology":
+            continue
+        area = P.of(f.get("file"))
+        row = {k: f[k] for k in ("id", "fingerprint", "title", "description", "severity", "category", "cwe", "file", "line") if k in f}
+        row.setdefault("id", f["fingerprint"])
+        out.append({**row, "partition": area["id"] if area else f.get("partition"), "recheck": True,
+                    "decision": f.get("lifecycle") if is_accepted(f) else None})
+    write_json(CUR / "known-findings.json", {"findings": out})
+    print(f"{len(out)} known findings to recheck")
+
+
+def save(doc):
+    """Write both copies, through the credential gate."""
+    small = {k: v for k, v in doc.items() if k not in ("refuted_retained", "closed", "config")}
+    small["config"] = {}
+    small["findings_carryover"] = [{k: f[k] for k in PRUNED if f.get(k) is not None} for f in doc["findings_carryover"]]
+    small["surface"] = [{k: s.get(k) for k in ("id", "registration_file", "handler_file", "handler_hash")} for s in doc["surface"]]
+    # A person's "false positive" must survive a fresh clone, or it comes back.
+    small["refuted_retained"] = [{k: f[k] for k in (*PRUNED, "refutation_scope") if f.get(k) is not None}
+                                 for f in doc.get("refuted_retained") or [] if f.get("dismissed_by_person")]
+    write_json(FULL, doc)
+    pending = CUR / "security-audit-baseline.json"
+    write_json(pending, small)
+    r = subprocess.run([sys.executable, str(LIB / "verify-deliverable.py"), "--redact", "--json-report",
+                        str(CUR / "baseline-gate.json"), str(FULL), str(pending)], capture_output=True, text=True)
+    if r.returncode not in (0, 3):
+        die(f"the credential check on the baseline could not run: {r.stderr[-300:]}", 1)
+    if r.returncode == 3:
+        print("WARNING: a credential was removed from the baseline. The audit wrote it; see baseline-gate.json")
+    pruned_path().parent.mkdir(parents=True, exist_ok=True)
+    write_json(pruned_path(), read_json(pending))
+
+
+def write():
+    # An unexplained downgrade must not save itself as the new truth. Overdue or
+    # badly accepted findings are carried as they are, so they cannot hide here.
+    gov = read_jsonl(CUR / "phase-07-governance.jsonl")[0] if (CUR / "phase-07-governance.jsonl").exists() else []
+    if not (CUR / "phase-07.done").exists():
+        die("finish-audit.py has not finished", 1)
+    ratchet = [g for g in gov if str(g["sources"][0].get("detail")).endswith("R4")]
+    if ratchet:
+        die("no baseline is written: a serious finding was lowered or vanished without a reason: "
+            + "; ".join(g["title"] for g in ratchet), 1)
+    plan = read_json(CUR / "agent-plan.json", {"mode": "full"})
+    if plan["mode"] in ("diff", "fix-check"):
+        die("a diff or fix check does not replace the baseline", 1)
+    if plan.get("scope"):
+        die("a scoped audit does not replace the baseline", 1)
+    snap = read_json(CUR / "file-hashes.json", required=True)
+    old = load(required=False) or {}
+    prev = {f.get("fingerprint"): f for f in old.get("findings_carryover") or []}
+    prof = read_json(CUR / "phase-00-profile.json", {}) or {}
+    rows, _ = read_jsonl(CUR / "phase-07-findings-computed.jsonl")
+    carry, disputed, closed = [], [], []
+    for r in rows:
+        if r.get("annexed_to") or r.get("evidence_class") == "heuristic_inventory" or r.get("skill_self_leak"):
+            continue
+        f = dict(r)
+        f["severity"] = severity(r)
+        p = prev.get(r.get("fingerprint")) or {}
+        f["first_seen_at"] = p.get("first_seen_at") or r.get("first_seen_at") or (old.get("created_at") if p else None) or now()
+        if r.get("run_status") == "closed":
+            closed.append(f)
+        elif r.get("attacked") == "refuted":
+            disputed.append(f)
+        elif r.get("evidence_class") != "governance" and r.get("category") != "methodology":
+            carry.append(f)
+    carry_fps = {f["fingerprint"] for f in carry}
+    gaps = read_json(CUR / "coverage-gaps.json", {"gaps": []})
+    missed = set(gaps.get("areas") or [])
+    P = Partitions()
+    if plan["mode"] == "update":  # areas nobody was due to review keep their earlier debt
+        planned = {a for g in plan["agents"] for a in g["areas"]}
+        missed |= {a for a in old.get("not_reviewed") or [] if a not in planned and a in P.ids()}
+    keys = read_json(AUDIT / "cache/keystone-files.json", {}) or {}
+    keystones = [{"path": k["path"], "reason_count": max(1, len(k.get("reasons") or [])), "partitions": k.get("partitions") or []}
+                 for k in keys.get("keystone_files") or []] or old.get("keystone_files") or []
+    surface = (read_json(CUR / "phase-02-surface.json", {}) or {}).get("surfaces")
+    surface = [{"id": s["id"], "registration_file": s.get("registration_file") or s.get("handler_file") or "",
+                "handler_file": s.get("handler_file") or "", "handler_hash": s.get("handler_hash"),
+                "auth_required": s.get("auth_required", "unknown"), "trust_zone": s.get("trust_zone") or "unknown"}
+               for s in surface] if surface is not None else old.get("surface") or []
+    scanners = (read_json(CUR / "phase-04-scanners/summary.json", {}) or {}).get("scanners") or []
+    created = now()
+    doc = {
+        "schema_version": 2, "audit_id": prof.get("audit_id") or old.get("audit_id") or created, "skill_version": version(),
+        "git_head": snap.get("git_head") or "", "git_branch": (git("rev-parse", "--abbrev-ref", "HEAD") or "").strip(),
+        "created_at": created, "mode": plan["mode"],
+        "last_full_audit": created if plan["mode"] == "full" and not missed else old.get("last_full_audit") or old.get("created_at") or created,
+        "repo_topology": {"kind": (prof.get("topology") or {}).get("kind", "unknown") if isinstance(prof.get("topology"), dict) else "unknown",
+                          "partitions": P.ids()},
+        "partition_manifest": [{"kind": "dir", **{k: v for k, v in p.items() if k != "risk"}, "risk_score": risk_score(p)} for p in P.rows],
+        "surface": surface, "keystone_files": keystones, "config": {},
+        "findings_carryover": carry,
+        "refuted_retained": disputed + [f for f in old.get("refuted_retained") or []
+                                        if f.get("fingerprint") not in {d["fingerprint"] for d in disputed} | carry_fps],
+        "closed": [f for f in old.get("closed") or [] if f.get("fingerprint") not in carry_fps] + closed,
+        "scanner_versions": {s["name"]: s["status"] for s in scanners}, "methodology_coverage": {},
+        "ignored": [x.strip() for x in (AUDIT / "ignore.txt").read_text().splitlines() if x.strip() and x[0] != "#"]
+        if (AUDIT / "ignore.txt").exists() else [],
+        "not_reviewed": sorted(missed), "files": snap["files"],
+    }
+    for k in ("github_tracking",):
+        if old.get(k):
+            doc[k] = old[k]
+    save(doc)
+    (CUR / "phase-08.done").write_text(created + "\n")
+    print(f"baseline: {len(carry)} open or accepted findings, {len(closed)} closed, {len(doc['refuted_retained'])} disputed"
+          + (f" | due again next time: {', '.join(sorted(missed))}" if missed else ""))
+
+
+def find(doc, key):
+    hits = [f for f in doc["findings_carryover"] if key in (f.get("id"), f.get("fingerprint"))]
+    if len(hits) != 1:
+        die(f"{len(hits)} open findings match {key!r}; see baseline.py list", 1)
+    return hits[0]
+
+
+def decide(a):
+    doc = load()
+    f = find(doc, a.id)
+    if a.state == "false-positive":
+        doc["findings_carryover"].remove(f)
+        f.update(attacked="refuted", dismissed_by_person=True, refutation_scope=f"Dismissed by {a.owner or 'the maintainer'}: {a.reason}"[:400])
+        doc.setdefault("closed", []).append({**f, "run_status": "closed"})
+        doc.setdefault("refuted_retained", []).append(f)
+        doc.setdefault("decisions", []).append({"fingerprint": f["fingerprint"], "state": a.state, "reason": a.reason, "at": now()})
+    else:
+        until = a.until
+        if RANK[severity(f)] >= RANK["HIGH"] and not (a.owner and until):
+            die("a HIGH or CRITICAL finding needs --owner and --until", 1)
+        if until and (parse_time(until) is None or parse_time(until) <= datetime.now(timezone.utc)):
+            die("--until must be a date in the future, as YYYY-MM-DD", 1)
+        f["lifecycle"] = {"state": "accepted", "kind": a.state, "owner": a.owner, "expiry": until, "rationale": a.reason[:400]}
+    save(doc)
+    print(f"{f.get('id') or f['fingerprint']}: {a.state}" + (f" until {a.until}" if a.until else ""))
+
+
+def show():
+    doc = load()
+    for f in sorted(doc["findings_carryover"], key=lambda f: -RANK[severity(f)]):
+        lc = f.get("lifecycle") or {}
+        tag = f"{lc.get('kind') or 'accepted'} until {lc.get('expiry') or 'further notice'}" if is_accepted(f) else "open"
+        print(f"{severity(f):<8} {tag:<30} {f.get('id') or f['fingerprint']}  {f['file']}:{f.get('line')}  {f['title'][:80]}")
+    print(dict(Counter(severity(f) for f in doc["findings_carryover"] if not is_accepted(f))), "open")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for n in ("snapshot", "write", "list", "known"):
+        sub.add_parser(n)
+    c = sub.add_parser("changes")
+    c.add_argument("--mode", choices=["update", "diff", "fix-check"], required=True)
+    c.add_argument("--base")
+    d = sub.add_parser("decide")
+    d.add_argument("--id", required=True)
+    d.add_argument("--state", choices=["accepted", "deferred", "false-positive"], required=True)
+    d.add_argument("--reason", required=True)
+    d.add_argument("--owner")
+    d.add_argument("--until")
+    a = ap.parse_args()
+    CUR.mkdir(parents=True, exist_ok=True)
+    if a.cmd == "changes":
+        return changes(a.mode, a.base)
+    {"snapshot": snapshot, "write": write, "list": show, "known": known_for_full, "decide": lambda: decide(a)}[a.cmd]()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

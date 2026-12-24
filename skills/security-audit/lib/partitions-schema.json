@@ -66,6 +66,17 @@
             }
           },
           "depth": { "enum": ["full", "inventory-only"] },
+          "review": {
+            "enum": ["front-line", "background", "bundle"],
+            "description": "How plan-agents.py staffs the area. front-line: reachable by strangers, users or admins. background: other server code. bundle: plugins, infrastructure, database, web pages."
+          },
+          "focus": {
+            "description": "Project-specific places to look, passed to the reviewers. A list, or an object of category -> list (`all` for every category).",
+            "oneOf": [
+              { "type": "array", "items": { "type": "string" } },
+              { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } } }
+            ]
+          },
           "notes": { "type": "array", "items": { "type": "string" } }
         }
       }

@@ -1,0 +1,289 @@
+#!/usr/bin/env python3
+"""Turn the joined findings into a report, a fix list and a SARIF file.
+
+Reads .claude-audit/current/phase-07-findings-computed.jsonl and writes
+phase-07-report.md, findings.json and findings.sarif beside it. The lead may
+add report-summary.md: a few plain sentences that open the report.
+
+findings.sarif holds only what is worth tracking: live findings, LOW and above,
+CONFIRMED or LIKELY. Raw scanner output, leads, disputed and accepted findings
+stay out of it, so an upload never floods an alert list.
+"""
+import re
+import sys
+from collections import Counter
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from audit_common import (CUR, RANK, SEVERITIES, git, now, read_json, read_jsonl, severity,  # noqa: E402
+                          version, write_json, write_text)
+
+SCORE = {"CRITICAL": "9.0", "HIGH": "7.0", "MEDIUM": "5.0", "LOW": "3.0", "INFO": "0.0"}
+LEVEL = {"CRITICAL": "error", "HIGH": "error", "MEDIUM": "warning", "LOW": "note", "INFO": "note"}
+TOOL = "security-audit-skill"
+METHODS = [("OWASP ASVS", "ASVS-"), ("OWASP Top 10 (web)", "A"), ("OWASP API Top 10", "API"),
+           ("OWASP LLM Top 10", "LLM"), ("OWASP Agentic Top 10", "ASI")]
+
+
+def cell(s):
+    return re.sub(r"\s+", " ", str(s or "")).replace("|", "\\|")
+
+
+def at(r):
+    return f"`{r['file']}:{r['line']}`"
+
+
+def sort(rows):
+    conf = {"CONFIRMED": 0, "LIKELY": 1, "POSSIBLE": 2}
+    return sorted(rows, key=lambda r: (-RANK[severity(r)], conf.get(r.get("confidence"), 3), r["file"], r["line"]))
+
+
+def counts(rows):
+    n = Counter(severity(r) for r in rows)
+    return " · ".join(f"{s} {n[s]}" for s in SEVERITIES if n[s]) or "none"
+
+
+def route(rows):
+    """Every row lands in exactly one place."""
+    out = {k: [] for k in ("annexed", "closed", "disputed", "leads", "accepted", "open_questions", "governance",
+                           "scanner", "judgement")}
+    for r in rows:
+        if r.get("annexed_to"):
+            k = "annexed"
+        elif r.get("run_status") == "closed":
+            k = "closed"
+        elif r.get("attacked") == "refuted":
+            k = "disputed"
+        elif r["evidence_class"] == "heuristic_inventory":
+            k = "leads"
+        elif r.get("run_status") == "accepted":
+            k = "accepted"
+        elif r["evidence_class"] == "governance":
+            k = "governance"
+        elif r["evidence_class"] == "external_scanner":
+            k = "scanner"
+        elif r.get("confidence") == "POSSIBLE":
+            k = "open_questions"
+        else:
+            k = "judgement"
+        out[k].append(r)
+    assert sum(map(len, out.values())) == len(rows)
+    return out
+
+
+def block(r):
+    status = {"open": "known, still open", "reopened": "**back again**"}.get(r.get("run_status"), "new")
+    x = [f"##### {r['title']}", "",
+         f"`{r['id']}` · **{severity(r)}** · {r.get('confidence')} · {r.get('cwe')} · {at(r)} · {status}", "", r["description"]]
+    if r.get("first_seen_at") and r.get("run_status") != "new":
+        x += ["", f"**First seen:** {str(r['first_seen_at'])[:10]}"]
+    if r.get("attacked"):
+        x += ["", f"**An independent check:** {r['attacked']}. {r.get('notes', '')}"]
+    elif r.get("notes"):
+        x += ["", f"**Note:** {r['notes']}"]
+    asserted = r.get("severity_asserted")
+    if asserted and asserted != severity(r):
+        x += ["", f"**Rating:** the reviewer proposed {asserted}; the severity gate made it {severity(r)} "
+                  f"({', '.join(r.get('escalation_rules') or ['see severity_history'])})."]
+    if r.get("sibling_sites"):
+        x += ["", "**Same flaw elsewhere:** " + "; ".join(
+            f"`{s.get('file')}:{s.get('line')}` {s.get('note') or ''}".strip() for s in r["sibling_sites"])]
+    if r.get("suggested_fix"):
+        x += ["", f"**Suggested fix** ({r.get('fix_confidence', 'untested')}): {r['suggested_fix']}"]
+    p = r.get("verification_probe")
+    if isinstance(p, dict):
+        x += ["", f"**Proves the fix:** {p.get('request')} → {p.get('expected')}"]
+    return "\n".join(x) + "\n"
+
+
+def bands(rows):
+    out = []
+    for s in SEVERITIES:
+        g = [r for r in sort(rows) if severity(r) == s]
+        if g:
+            out += [f"#### {s}\n", *[block(r) for r in g]]
+    return out
+
+
+def governance_rows():
+    f = CUR / "phase-07-governance.jsonl"
+    return read_jsonl(f)[0] if f.exists() else []
+
+
+def report(b, plan):
+    gate = read_json(CUR / "phase-07-severity-gate.json", {}) or {}
+    prof = read_json(CUR / "phase-00-profile.json", {}) or {}
+    parts = (read_json(CUR / "partitions.json", {}) or {}).get("partitions") or []
+    surf = (read_json(CUR / "phase-02-surface.json", {}) or {}).get("surfaces") or []
+    gaps = read_json(CUR / "coverage-gaps.json", {"gaps": []})["gaps"]
+    mode = plan.get("mode", "full")
+    diff = mode in ("diff", "fix-check")
+    if diff:  # a change is judged on what it did, not on what was there before
+        live = [r for r in b["judgement"] + b["scanner"] if r.get("run_status") in ("new", "reopened")]
+        old = [r for r in b["judgement"] + b["scanner"] + b["open_questions"] if r.get("run_status") == "open"]
+        rechecked = {k.get("fingerprint") for k in read_json(CUR / "known-findings.json", {"findings": []})["findings"]
+                     if k.get("recheck")}
+        old = [r for r in old if r["fingerprint"] in rechecked]
+    else:
+        live, old = b["judgement"] + b["scanner"], []
+    questions = [r for r in b["open_questions"] if not diff or r.get("run_status") == "new"]
+    n = Counter(r.get("run_status") for r in live)
+    W = ["# Security Audit Report\n",
+         f"**Project:** {prof.get('project_name') or Path.cwd().name}  ",
+         f"**Audit ID:** {prof.get('audit_id', 'unknown')}  ",
+         f"**Skill version:** {version()}  ",
+         f"**Generated:** {now()}  ",
+         f"**Code audited:** `{(git('rev-parse', '--short=12', 'HEAD') or 'unknown').strip()}`  ",
+         f"**Scope:** {mode}{' — ' + plan['scope'] if plan.get('scope') else ''}\n", "## Executive Summary\n"]
+    failed = governance_rows()
+    if gate.get("governance_blocking") and not diff:
+        W += ["> ## ⛔ AUDIT GATE: FAILED", f"> {gate['governance_blocking']} unresolved governance failure(s):"]
+        W += [f"> - {cell(g['title'])}" for g in failed] + [""]
+    if (CUR / "report-summary.md").exists():
+        W.append((CUR / "report-summary.md").read_text(encoding="utf-8").strip() + "\n")
+    W.append(f"- **Findings:** {len(live)}: {counts(live)}")
+    W.append(f"- **Compared with the last audit:** {n['new']} new, {n['reopened']} back again, {n['open'] + len(old)} still open, "
+             f"{len(b['closed'])} closed, {len(b['accepted'])} accepted")
+    W.append(f"- **How they were found:** {sum(r in b['judgement'] for r in live)} by a reviewer reading the code, "
+             f"{sum(r in b['scanner'] for r in live)} by an external scanner")
+    W.append(f"- **Not counted:** {len(questions)} open questions, {len(b['disputed'])} disputed, {len(b['leads'])} unchecked leads")
+    W.append(f"- **Not covered:** {len(gaps)} gaps, listed below" if gaps else "- **Not covered:** nothing known")
+    if gate.get("escalations"):
+        W.append(f"- **Raised because flaws combine into an attack path:** {gate['escalations']}")
+    if live:
+        W += ["\n### Fix order\n", "| # | Severity | Evidence | Finding | Location | ID |", "|---|---|---|---|---|---|"]
+        W += [f"| {i} | {severity(r)} | {r['evidence_class']} | {cell(r['title'])} | {at(r)} | `{r['id']}` |"
+              for i, r in enumerate(sort(live), 1)]
+
+    W.append("\n## Findings\n")
+    if not live:
+        W.append("No finding. That covers only what the coverage section says was reviewed.\n")
+    a, s = [r for r in live if r in b["judgement"]], [r for r in live if r in b["scanner"]]
+    if a:
+        W += ["### A. Agent judgement\n", "A reviewer read the code.\n", *bands(a)]
+    if s:
+        W += ["### B. External scanner\n", *bands(s)]
+    if failed and not diff:
+        W += ["### C. Governance\n", "About this audit's own records, not your code.\n",
+              *[f"- **{g['severity']}** {cell(g['title'])}: {cell(g.get('description'))}" for g in failed], ""]
+    if questions:
+        W += ["## Open questions\n", "Each is a finding or nothing, depending on one fact the code does not show.\n",
+              "| Would be | Claim | Location | What decides it |", "|---|---|---|---|"]
+        W += [f"| {severity(r)} | {cell(r['title'])} | {at(r)} | {cell(r.get('notes'))} |" for r in sort(questions)]
+        W.append("")
+    if old or b["closed"] or b["accepted"]:
+        W += ["## Known findings\n", "| Now | Rating | Finding | Location | Evidence |", "|---|---|---|---|---|"]
+        for name, rows in (("still open", old), ("closed", b["closed"]), ("accepted", b["accepted"])):
+            for r in sort(rows):
+                lc = r.get("lifecycle") or {}
+                why = f"until {lc.get('expiry') or 'further notice'}: {lc.get('rationale') or ''}" if name == "accepted" else \
+                    r["description"] if name == "closed" else r.get("notes")
+                W.append(f"| {lc.get('kind') or name} | {severity(r) if name != 'closed' else '-'} | {cell(r['title'])} | {at(r)} | {cell(why)} |")
+        W.append("")
+    if b["disputed"]:
+        W += ["## Disputed\n", "Someone tried to prove these and could not, or found the control that stops them. A disproof can be "
+              "wrong, and covers only what its scope says.\n", "| Proposed | Claim | Location | What was examined |", "|---|---|---|---|"]
+        W += [f"| {r.get('severity_asserted') or r['severity']} | {cell(r['title'])} | {at(r)} | {cell(r.get('refutation_scope'))} |"
+              for r in sort(b["disputed"])]
+        W.append("")
+    if b["leads"] and not diff:
+        W += ["## Unchecked leads\n", "From mechanical rules that are usually wrong. The reviewers had this list and filed what held up.\n",
+              "| Rule | Location | Lead |", "|---|---|---|"]
+        W += [f"| {cell(r.get('rule_family'))} | {at(r)} | {cell(r['title'])} |" for r in sort(b["leads"])[:100]]
+        if len(b["leads"]) > 100:
+            W.append(f"\n{len(b['leads']) - 100} more are in `.claude-audit/current/phase-07-findings-computed.jsonl`.")
+        W.append("")
+    W.append("## Coverage and gaps\n")
+    if gaps:
+        W += ["| Not covered | Why |", "|---|---|"] + [f"| {cell(g['what'])} | {cell(g['why'])} |" for g in gaps] + [""]
+    if parts and not diff:
+        W += ["| Area | Lines | Risk | Depth | Findings |", "|---|---|---|---|---|"]
+        for p in parts:
+            risk = p["risk"].get("score") if isinstance(p.get("risk"), dict) else p.get("risk_score", "")
+            W.append(f"| {p['id']} | {p.get('loc', '')} | {risk} | {p.get('depth')} | {sum(r['partition'] == p['id'] for r in live)} |")
+        W.append("")
+    scans = (read_json(CUR / "phase-04-scanners/summary.json", {}) or {}).get("scanners") or []
+    if scans:
+        W.append("**Scanners:** " + ", ".join(f"{x['name']} ({x['status']})" for x in scans) + "\n")
+    if surf and not diff:
+        W += ["## Attack Surface Summary\n",
+              " · ".join(f"{k} {v}" for k, v in Counter(x.get("category") for x in surf).most_common()) + "\n"]
+        anon = [x for x in surf if x.get("category") == "http" and x.get("auth_required") is False]
+        if anon:
+            W.append(f"Reachable without signing in ({len(anon)}): " + ", ".join(
+                f"`{x.get('method') or ''} {x.get('path') or x.get('id')}`" for x in anon[:60]) + "\n")
+    if not diff:
+        W += ["## Methodology Coverage\n", "Which published lists the findings map to. This is not a compliance statement.\n",
+              "| List | Findings |", "|---|---|"]
+        for name, prefix in METHODS:
+            hit = [r for r in live if any(re.match(prefix + (r"\d" if prefix == "A" else ""), str(o)) for o in r.get("owasp_ids") or [])]
+            W.append(f"| {name} | {len(hit)} |")
+        asvs = CUR / "phase-06-asvs.jsonl"
+        if asvs.exists():
+            c = Counter(x.get("status") for x in read_jsonl(asvs)[0])
+            W += ["", "ASVS checklist: " + " · ".join(f"{k} {v}" for k, v in c.most_common())]
+        for f in sorted((CUR / "phase-06-stride").glob("*.md")) if (CUR / "phase-06-stride").is_dir() else []:
+            W += ["", re.sub(r"^#+", "###", f.read_text(encoding="utf-8").strip(), flags=re.M)]
+        W.append("")
+    agents = plan.get("agents") or []
+    if agents:
+        used = Counter((a["model"] or "harness default") + (f" ({a['effort']} effort)" if a.get("effort") else "") for a in agents)
+        W += ["## How this audit was run\n", f"{len(agents)} agents: " + ", ".join(f"{v} × {k}" for k, v in used.most_common())
+              + ". Models are as planned; the harness does not confirm them.\n"]
+    write_text(CUR / "phase-07-report.md", "\n".join(W).rstrip() + "\n")
+    return live
+
+
+def fixlist(b, plan):
+    keep = ("id", "fingerprint", "title", "description", "confidence", "category", "cwe", "partition", "file", "line", "run_status",
+            "first_seen_at", "sibling_sites", "suggested_fix", "fix_confidence", "verification_probe", "attacked", "notes")
+    rows = [{"severity": severity(r), "decided": r not in b["open_questions"], **{k: r[k] for k in keep if r.get(k) is not None}}
+            for r in sort(b["judgement"] + b["scanner"] + b["open_questions"])]
+    write_json(CUR / "findings.json", {"generated_at": now(), "mode": plan.get("mode"),
+                                       "commit": (git("rev-parse", "HEAD") or "").strip(), "findings": rows})
+
+
+def sarif(b):
+    live = sort([r for r in b["judgement"] + b["scanner"] if severity(r) != "INFO" and r.get("confidence") in ("CONFIRMED", "LIKELY")])
+    rules, results = {}, []
+    for r in live:
+        s = severity(r)
+        rid = f"{r['category']}/{r.get('cwe')}/{s.lower()}"  # GitHub reads the rating from the rule, so each rating is a rule
+        rules.setdefault(rid, {
+            "id": rid, "name": re.sub(r"\W+", "", f"{r['category']}{r.get('cwe')}{s.title()}"),
+            "shortDescription": {"text": f"{r['category'].replace('_', ' ')} ({r.get('cwe')})"},
+            "defaultConfiguration": {"level": LEVEL[s]},
+            "properties": {"security-severity": SCORE[s], "tags": ["security", f"external/cwe/{str(r.get('cwe')).lower()}"]}})
+        text = r["description"] + (f"\n\nSuggested fix: {r['suggested_fix']}" if r.get("suggested_fix") else "")
+        props = {k: r[k] for k in ("id", "category", "cwe", "confidence", "evidence_class", "run_status", "first_seen_at",
+                                   "skill_self_leak", "owasp_ids") if r.get(k)}
+        results.append({
+            "ruleId": rid, "level": LEVEL[s], "message": {"text": f"{r['title']}\n\n{text}\n\n[SA-{r['fingerprint']}]"},
+            "locations": [{"physicalLocation": {"artifactLocation": {"uri": r["file"]}, "region": {"startLine": r["line"]}}}],
+            "partialFingerprints": {"primaryLocationLineHash": f"{r['fingerprint']}:1", "primary": r["fingerprint"]},
+            "properties": {"security-severity": SCORE[s], "severity": s, **props}})
+    write_json(CUR / "findings.sarif", {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json", "version": "2.1.0",
+        "runs": [{"tool": {"driver": {"name": TOOL, "version": version(), "rules": list(rules.values()),
+                                      "informationUri": "https://github.com/velimattiv/claude-security-audit"}},
+                  "automationDetails": {"id": f"{TOOL}/"}, "results": results}]})
+    return len(results)
+
+
+def main():
+    rows, problems = read_jsonl(CUR / "phase-07-findings-computed.jsonl")
+    if problems:
+        print("ERROR: " + "; ".join(problems), file=sys.stderr)
+        return 2
+    plan = read_json(CUR / "agent-plan.json", {"mode": "full", "agents": []})
+    b = route(rows)
+    live = report(b, plan)
+    fixlist(b, plan)
+    n = sarif(b)
+    print(f"report: {len(live)} findings ({counts(live)}), {len(b['open_questions'])} open questions, {len(b['closed'])} closed | "
+          f"SARIF: {n} results")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
