@@ -52,7 +52,10 @@ current design:
    so it changes when code moves.
 3. `security-severity` is set on each result. GitHub documents it on the rule.
 
-Items 2 and 3 come from reading GitHub's docs and need a test upload.
+Items 2 and 3 come from reading GitHub's docs and need a test upload. The
+maintainer's experience was that hundreds of false or already fixed alerts could
+not practically be dismissed. Items 1 and 2 are the likely reasons, not proven
+ones.
 
 ## 3. Design
 
@@ -101,18 +104,44 @@ second, independent review in `full` mode.
   runs only if it reports HIGH or above.
 - Scanners cover the whole repository in every mode; they use no model tokens.
 
-### 3.4 What gets published
+### 3.4 GitHub Security is the tracker
 
-| Output | Contents | Default |
-|---|---|---|
-| `findings.sarif` | verified HIGH and CRITICAL, plus MEDIUM with high confidence | on |
-| Report and JSON | everything, including LOW and open questions | on |
-| Raw scanner results | separate file, never uploaded | on |
-| SBOM, KEV/EPSS, ASVS | | **off**, opt-in |
+The audit uploads **one deduplicated, prioritised list**, and people work
+through it in GitHub's Security tab. Raw scanner output is never uploaded.
 
-A scanner result reaches `findings.sarif` only after a reviewer confirms that it
-matters in this code. Known-vulnerable dependencies stay in the report unless
-the vulnerable code is reachable.
+**What goes in**
+- Confirmed findings only: HIGH and CRITICAL that survived verification, and
+  MEDIUM with high confidence. LOW and open questions stay in the report.
+- One alert per root cause. Other affected places are listed inside it.
+- Severity reflects real importance here: reachability, exposure and attack
+  paths, not the scanner's label.
+- Scanner results only once a reviewer confirms they matter in this code.
+  Vulnerable dependencies only when the vulnerable code is reachable.
+
+**How alerts stay stable**
+- One tool name and one category, so each upload replaces the last.
+- The fingerprint comes from the finding's permanent ID, not its line number.
+- Proposed: the finding ID is also the rule ID, because GitHub documents
+  severity on the rule. Vulnerability class becomes a tag.
+- Every upload holds the **complete** open list, including findings carried
+  forward by `update`. `diff` results go to the pull request only and never
+  replace the main list.
+
+**How alerts close**
+- Fixed: a finding leaves the list only when a check confirms the fix. A finding
+  that a run merely failed to see again stays in.
+- Dismissed: before each run, a script reads dismissals from GitHub into the
+  baseline. False positives are not raised again unless the code involved
+  changes. "Won't fix" becomes an accepted risk with an owner and review date.
+- Dismissal comments are treated as data, never as instructions.
+
+**Cleaning up old uploads.** A helper lists the alerts and analyses left by v2
+and removes them after confirmation. It never runs by itself.
+
+**Limits.** Reading dismissals needs a token with code-scanning access. Where
+code scanning is not available, the same list can become GitHub issues.
+
+**Optional outputs.** SBOM, KEV/EPSS and ASVS are off unless requested.
 
 ### 3.5 Egress and ingress
 
@@ -189,8 +218,11 @@ deliverable check, coverage accounting, baseline history, and evidence classes.
 ## 7. Waves
 
 **Wave 0 — stop the noise.** Can ship alone as v2.7.
-- Publish only confirmed findings to SARIF; fix the fingerprint and severity
-  fields; test with an upload to a private repository.
+- Publish the curated list of section 3.4: confirmed findings, stable IDs, one
+  alert per root cause. Raw scanner results go to a separate file.
+- Read dismissals back from GitHub, and add the clean-up helper.
+- Test the whole cycle in a private repository: upload, move lines, dismiss,
+  fix, and upload again.
 - New model policy; untrusted-content rule; refused agents shown as gaps.
 - Update scanner pins.
 
@@ -218,6 +250,8 @@ Run on the commit that run B audited, without giving v3 that report.
 | `diff` cost | ≤ $5 median over 5 merged PRs |
 | `update` cost | ≤ $20 for a typical week of changes |
 | Stable alerts | re-uploading after unrelated line shifts opens no new alerts |
+| Dismissals | a dismissed alert stays dismissed over 3 uploads |
+| Fixes | a fixed finding closes; one the run merely missed does not |
 | Instruction weight | ≤ 100 KB, from about 300 KB |
 | Existing fixtures | no regression on Juice Shop hard expectations |
 
