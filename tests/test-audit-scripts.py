@@ -209,7 +209,7 @@ class Guarded(Case):
     def test_two_agents_one_line_apart_are_joined(self):
         self.full([self.CMD(), {**self.CMD(), "id": "worker:injection:b0001", "line": 3, "_sfx": ".b"}])
         self.assertEqual(len(rows()), 1)
-        self.assertEqual({rows()[0]["line"], rows()[0]["sibling_sites"][0]["line"]}, {2, 3})
+        self.assertFalse(rows()[0].get("sibling_sites"))  # the same few lines are one place
 
     def test_sweep_lists_functions_and_misses_are_sent_back(self):
         self.prepare()
@@ -278,16 +278,20 @@ class Slim(Case):
         self.read(self.RAW)
         self.agents()
         py("merge-findings.py")
-        self.assertIn("inspect-1, disprove-1", py("plan-agents.py", "inspect"))
+        (CUR / "phase-04-scanners").mkdir(exist_ok=True)
+        (CUR / "phase-04-scanners/semgrep.slim.json").write_text(json.dumps({"tool": "semgrep", "results": [
+            {"rule_id": "r", "file": "worker/job.ts", "start_line": 2, "message": "exec"}]}))
+        self.assertIn("start these: judge-1", py("plan-agents.py", "judge"))
         plan = {a["id"]: a for a in load("agent-plan.json")["agents"]}
-        self.assertEqual((plan["inspect-1"]["model"], plan["inspect-1"]["effort"]), ("opus", "medium"))
-        given = load("inspect-in-1.json")
-        self.assertIn("requireUser", [x["name"] for x in given["functions"]])
-        self.assertEqual([x["cwe"] for x in given["found"]], ["CWE-78"])
+        self.assertEqual((plan["judge-1"]["model"], plan["judge-1"]["effort"]), ("opus", "medium"))
+        given = load("judge-in-1.json")
+        self.assertEqual([x["cwe"] for x in given["candidates"]], ["CWE-78"])
+        self.assertEqual([x["tool"] for x in given["scanner_hits"]], ["semgrep"])
         self.agents()
+        self.assertIn("judge-1: 1 candidates have no verdict", py("merge-findings.py", code=3))
         (CUR / "verdicts-1.json").write_text(json.dumps([{"id": "read-1:0001", "attacked": "confirmed", "why": "yes"}]))
         py("merge-findings.py")
-        self.assertIn("nothing left to check", py("plan-agents.py", "inspect"))
+        self.assertIn("nothing left to check", py("plan-agents.py", "judge"))
         py("finish-audit.py")
         self.assertEqual([(r["id"], r["category"], r["partition"], r["attacked"]) for r in rows()],
                          [("read-1:0001", "injection", "app", "confirmed")])
@@ -329,6 +333,39 @@ class Slim(Case):
         self.agents(skip=["read-1"])
         (CUR / "inspect-out-1.json").write_text("{}")
         self.assertIn("app/api/admin.ts:2", py("merge-findings.py", code=3))
+
+    def test_second_look_gets_the_risky_functions(self):
+        self.small()
+        self.read(self.RAW)
+        self.agents()
+        py("merge-findings.py")
+        self.assertIn("inspect-1", py("plan-agents.py", "inspect"))
+        given = load("inspect-in-1.json")
+        self.assertIn("requireUser", [x["name"] for x in given["functions"]])
+        self.assertEqual([x["cwe"] for x in given["found"]], ["CWE-78"])
+
+    def test_the_judge_sorts_joins_and_moves_to_the_appendix(self):
+        self.small()
+        low = {**self.RAW, "severity": "LOW"}
+        self.read(self.RAW, {**low, "cwe": "CWE-77", "line": 1}, {**low, "file": "app/api/admin.ts", "cwe": "CWE-9999"},
+                  {**low, "file": "app/lib/session.ts", "severity": "HIGH"})
+        self.agents()
+        py("merge-findings.py")  # a flaw type outside the skill's own list is fine
+        py("plan-agents.py", "judge")
+        self.agents()
+        (CUR / "verdicts-1.json").write_text(json.dumps([
+            {"id": "read-1:0001", "attacked": "confirmed", "list": "main", "why": "yes"},
+            {"id": "read-1:0002", "attacked": "confirmed", "list": "appendix", "same_as": "read-1:0001"},
+            {"id": "read-1:0003", "attacked": "confirmed", "list": "appendix", "why": "taste"},
+            {"id": "read-1:0004", "attacked": "confirmed", "list": "appendix", "why": "serious, so it stays"}]))
+        py("merge-findings.py")
+        self.assertIn("2 findings (HIGH 2), 0 protected, 1 minor", py("finish-audit.py"))
+        got = {f["id"]: f for f in load("findings.json")["findings"]}
+        self.assertEqual(sorted(got), ["read-1:0001", "read-1:0003", "read-1:0004"])
+        self.assertTrue(got["read-1:0003"]["appendix"])
+        self.assertNotIn("sibling_sites", {k for k, v in got["read-1:0001"].items() if v})
+        self.assertIn("## Appendix: minor points", (CUR / "phase-07-report.md").read_text())
+        self.assertEqual(len(load("findings.sarif")["runs"][0]["results"]), 2)
 
     def test_joining_keeps_the_kinds_of_flaw_apart(self):
         self.small()
@@ -452,17 +489,18 @@ class Full(Case):
         self.full([self.IDOR()])
         self.assertIn("nobody independent tried to disprove it", (CUR / "phase-07-report.md").read_text())
 
-    def test_disprove_round(self):
+    def test_judge_round(self):
         self.prepare()
         py("baseline.py", "snapshot")
         py("plan-agents.py", "plan")
         self.agents([self.IDOR(), self.CMD(severity="LOW")])
         py("merge-findings.py")
-        py("plan-agents.py", "disprove")
-        self.assertEqual([r["id"] for r in load("disprove-in-1.json")], ["web-api:idor:0001"])
-        (CUR / "verdicts-1.json").write_text(json.dumps([{**self.YES, "proposed_severity": "MEDIUM", "why": "ids are random"}]))
+        py("plan-agents.py", "judge")
+        self.assertEqual([r["id"] for r in load("judge-in-1.json")["candidates"]], ["web-api:idor:0001", "worker:injection:0001"])
+        (CUR / "verdicts-1.json").write_text(json.dumps([{**self.YES, "proposed_severity": "MEDIUM", "why": "ids are random"},
+                                                         {"id": "worker:injection:0001", "attacked": "confirmed"}]))
         py("merge-findings.py")
-        self.assertIn("No unchecked serious finding", py("plan-agents.py", "disprove"))
+        self.assertIn("nothing left to check", py("plan-agents.py", "judge"))
         py("finish-audit.py")
         r = next(r for r in rows() if r["category"] == "idor")
         self.assertEqual(r["severity"], "MEDIUM")

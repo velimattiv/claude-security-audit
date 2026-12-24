@@ -3,7 +3,8 @@
 
   plan-agents.py plan [--mode full|update] [--categories a,b] [--scope PATH] [--asvs]
   plan-agents.py add --id gap-1 --stage gaps --areas a,b --categories auth --task FILE
-  plan-agents.py inspect             after the join: check risky code and serious findings
+  plan-agents.py inspect             large projects, after the join: a second look at risky code
+  plan-agents.py judge               after the join: what is real, a repeat, worth fixing
   plan-agents.py show
 
 `plan` reads partitions.json and project-rules.md and writes agent-plan.json,
@@ -19,10 +20,12 @@ Who reads what, and why (measured on one small and one large project):
   specialists access control, record ownership, injection and list scoping, across
               areas. Only for large projects, where a flaw can sit between two
               chunks. On a small one they added nothing.
-  inspect     a stronger model on what is worth its price: the riskiest functions
-              (chosen by a script, because a reader cannot pass on what it did not
-              notice), what the readers were unsure about, how flaws combine, and
-              an attempt to disprove every serious finding.
+  inspect     large projects: a stronger model on the riskiest functions (chosen by a
+              script, because a reader cannot pass on what it did not notice), on
+              what the readers were unsure about, and on how flaws combine. On a
+              small project it found nothing new.
+  judge       a stronger model on every candidate: is it real, is it a repeat, is
+              it worth fixing? Only what passes goes in the main list.
 """
 import argparse
 import json
@@ -48,12 +51,12 @@ MODELS = {
     "deep": {"model": "sonnet", "effort": "high"},       # specialists, configuration, privacy
     "inventory": {"model": "sonnet", "effort": "high"},
     "critical": {"model": "opus", "effort": "medium"},   # risky code, shared controls, risky changes
-    "verify": {"model": "opus", "effort": "medium"},     # tries to disprove serious findings
+    "verify": {"model": "opus", "effort": "medium"},     # judges every candidate
 }
 # Dollars per agent at list price: (small, large). Large is a measured full audit of
 # about 235K lines, small one of 2.5K lines. Between them it grows with the lines the
 # agent is given. Two runs: good for an order of magnitude only.
-COST = {"reader": (0.5, 3.0), "functions": (1.1, 4.0), "critical": (0.7, 2.9), "deep": (0.4, 3.0), "inventory": (0.3, 1.0), "verify": (0.55, 2.2), "gap": (0.35, 1.7),
+COST = {"reader": (0.5, 3.0), "functions": (1.1, 4.0), "critical": (0.7, 2.9), "deep": (0.4, 3.0), "inventory": (0.3, 1.0), "verify": (0.9, 2.2), "gap": (0.35, 1.7),
         "config": (0.45, 2.0), "privacy": (0.45, 1.9)}
 AREA_FULL, REPO_FULL = 40000, 200000  # lines at which the large price is reached
 CHUNK_UNITS = 500  # functions one agent answers for
@@ -313,7 +316,7 @@ def plan_full(plan, P, parts, cats, a, profile):
                  task=PRIVACY_TASK.format(skill=SKILL))
     if not a.categories:
         total = sum(p.get("loc") or 0 for p in parts)
-        plan.doc["later"] = round(COST["critical"][0] * min(RISKY_MAX, 1 + total // 40000) + COST["verify"][0] * (2 + total // 25000), 2)
+        plan.doc["later"] = round(COST["critical"][0] * (0 if small else min(RISKY_MAX, 1 + total // 40000)) + COST["verify"][0] * (2 + total // 10000), 2)
 
 
 def plan_update(plan, P, cats, a, profile):
@@ -445,17 +448,32 @@ guaranteed before and what it guarantees now: `git diff` against the commit in .
 (`baseline_commit`), or against the commit named beside the file. Then check the callers: is any of them now unprotected, or protected by less? Sample by kind of
 caller, not alphabetically, and say how many you checked out of how many."""
 
-DISPROVE_TASK = """You did not write the findings below. Try to disprove each one.
-Read .claude-audit/current/{name}. For each finding, read the code it cites and the whole path to it. Look for
-the control that stops it, a caller that cannot supply the input, a setting that turns it off. If it holds, work out who
-can do it and what they really gain.
-Write .claude-audit/current/{out}, a list with one entry per finding:
-{{"id", "attacked": "confirmed|partial|refuted", "proposed_severity", "preconditions", "postconditions",
-"why": "at most 400 characters", "refutation_scope": "for refuted: exactly what you examined"}}
-If the code is wrong and only a control elsewhere stops the attack, that is "partial" with "protected_by": the control and its
-file:line. It is refuted only when the code is right or the input cannot get there in any setup.
-Do not soften a finding because it is hard to exploit; write the difficulty as a precondition. Do not call something
-refuted because one path is safe. Write no phase-05 files. Reply with one line per finding."""
+JUDGE_TASK = """You decide what goes into the report. Other agents reported the candidates below; you did not write them.
+Someone has to act on the result, so a long list of small points is a failure, and so is a dropped real flaw.
+Read .claude-audit/current/judge-in-{n}.json. For every entry in `candidates`, read the code it cites and the path to it, then answer:
+1. **Is it real?** Try to disprove it: look for the control that stops it, a caller that cannot supply the input, a setting that turns
+   it off. "refuted" only when the code is right or the input cannot get there in any setup. If the code is wrong and only a control
+   elsewhere stops the attack, it is real: "partial", with `protected_by` (the control and its file:line).
+2. **Is it a repeat?** When another entry, in `candidates` or in `others`, is the same mistake with the same fix, set `same_as` to the
+   id of the best one, and judge only that one fully. Two different mistakes at one place are not repeats.
+3. **Is it worth fixing?** `list` "main": a competent maintainer who hears of it would change the code, because a realistic person gains
+   something they should not have, or because an unsafe default or missing protection will hurt when circumstances change. That a
+   control stops it today is no reason against "main". `list` "appendix": true, but hardening, a matter of taste, a consequence
+   nobody would notice, or a guess about what the owner wants.
+Write .claude-audit/current/verdicts-{n}.json, a list with one entry per candidate:
+{{"id", "attacked": "confirmed|partial|refuted", "same_as": id or null, "list": "main|appendix", "proposed_severity",
+"preconditions", "postconditions", "protected_by", "why": "at most 300 characters", "refutation_scope": "for refuted: what you examined"}}
+`preconditions` and `postconditions` only for MEDIUM and above, in the words of {skill}/lib/capability-lexicon.md, the grammar part.
+Severity: HIGH and CRITICAL only when an anonymous person or an ordinary user gains something serious. Do not lower one because it is
+hard to exploit; write the difficulty as a precondition.
+{more}Reply in under 100 words: counts, the worst flaws, anything you could not decide."""
+
+JUDGE_MORE = """`unsure` holds places the first readers could not decide, and `scanner_hits` what the scanners said, mostly wrong or already
+reported. File what is real, serious enough for "main" and not yet reported in .claude-audit/current/phase-05-judge-{n}.jsonl, one
+JSON object per line: {{"file", "line", "cwe", "severity", "title", "description", "suggested_fix"}}. An empty file when there is nothing.
+Then write the empty file .claude-audit/current/phase-05-judge-{n}.done.
+"""
+JUDGE_SIZE = 60  # candidates one agent judges
 
 
 def risky_units(P, scope="", only=None):
@@ -517,23 +535,43 @@ def inspect(plan):
                  lines=sum(u["lines"] for u in g))
 
 
-def disprove(plan):
-    rows, _ = read_jsonl(CUR / "phase-07-findings-annexed.jsonl") if (CUR / "phase-07-findings-annexed.jsonl").exists() else ([], [])
-    given = {r["id"] for f in CUR.glob("disprove-in-*.json") for r in read_json(f, [])}
-    done = {v.get("id") for f in CUR.glob("verdicts-*.json") for v in read_json(f, [])} | given
-    floor = ("CRITICAL", "HIGH") if plan.doc.get("mode") in ("diff", "fix-check") else ("CRITICAL", "HIGH", "MEDIUM")
-    todo = [r for r in rows if r["severity"] in floor and r.get("evidence_class") == "agent_judgement"
-            and r.get("run_status") == "new" and r.get("attacked") not in ("confirmed", "refuted", "partial")
-            and not done & {r["id"], *(r.get("aliases") or [])} and not is_protected(r)]
-    if not todo:
-        print("No unchecked serious finding.")
+def judge(plan):
+    """Is it real, is it a repeat, is it worth fixing? For everything new."""
+    rows, _ = read_jsonl(CUR / "phase-07-findings-annexed.jsonl")
+    given = {r["id"] for f in CUR.glob("judge-in-*.json") for r in read_json(f, {}).get("candidates") or []}
+    live = [r for r in rows if r["category"] != "methodology" and r["evidence_class"] in ("agent_judgement", "external_scanner")
+            and r.get("attacked") != "refuted" and r["run_status"] != "closed"]
+    todo = [r for r in live if r["run_status"] == "new" and not r.get("attacked") and not r["id"].startswith("judge-")
+            and not given & {r["id"], *(r.get("aliases") or [])}]
+    first = 1 + sum(a["stage"] == "judge" for a in plan.doc["agents"])
+    extra = first == 1 and read_json(CUR / "phase-00-profile.json", {}).get("size") == "small" and plan.doc["mode"] in ("full", "update")
+    unsure, hits = [], []
+    if extra:  # on a large project the second look decides the questions, and the lead the scanner hits
+        unsure = [x for f in sorted(CUR.glob("unsure-*.json")) for x in read_json(f, []) or [] if isinstance(x, dict) and x.get("file")]
+        for f in sorted((CUR / "phase-04-scanners").glob("*.slim.json")):
+            doc = read_json(f, {})
+            hits += [{"tool": doc.get("tool"), "rule": x.get("rule_id"), "file": x.get("file"), "line": x.get("start_line"),
+                      "message": str(x.get("message"))[:200]} for x in doc.get("results") or []]
+        if len(hits) > 150:
+            print(f"note: only the first 150 of {len(hits)} scanner hits are passed on; read the rest yourself")
+    if not todo and not unsure and not hits:
         return
-    first = 1 + len([a for a in plan.doc["agents"] if a["stage"] == "disprove"])
-    for i in range(math.ceil(len(todo) / 12)):
-        n = first + i
-        write_json(CUR / f"disprove-in-{n}.json", todo[i * 12:(i + 1) * 12])
-        plan.add(f"disprove-{n}", "disprove", "verify", [], [], outputs=[f"verdicts-{n}.json"],
-                 task=DISPROVE_TASK.format(name=f"disprove-in-{n}.json", out=f"verdicts-{n}.json"))
+    todo.sort(key=lambda r: (r["file"], r["line"]))  # repeats land in the same hands
+    n_agents = max(1, math.ceil(len(todo) / JUDGE_SIZE))
+    size = math.ceil(len(todo) / n_agents) or 1
+    keep = ("id", "severity", "file", "line", "cwe", "category", "title", "description", "sibling_sites", "protected_by", "preconditions",
+            "postconditions", "notes", "confidence")
+    for i in range(n_agents):
+        n, mine = first + i, todo[i * size:(i + 1) * size]
+        ids, more = {r["id"] for r in mine}, extra and i == 0
+        doc = {"candidates": [{k: r[k] for k in keep if r.get(k)} for r in mine],
+               "others": [{k: r[k] for k in ("id", "file", "line", "cwe", "title")} for r in live if r["id"] not in ids]}
+        if more:
+            doc.update(unsure=unsure, scanner_hits=hits[:150])
+        write_json(CUR / f"judge-in-{n}.json", doc)
+        plan.add(f"judge-{n}", "judge", "verify", [], [], lines=min(SMALL_LOC, sum(plan.loc.values())) if plan.loc else None,
+                 outputs=[f"verdicts-{n}.json"] + ([f"phase-05-judge-{n}.jsonl"] if more else []),
+                 task=JUDGE_TASK.format(n=n, skill=SKILL, more=JUDGE_MORE.format(n=n) if more else ""))
 
 
 def main():
@@ -551,8 +589,8 @@ def main():
     g.add_argument("--categories", required=True)
     g.add_argument("--role", choices=list(MODELS), default="deep")
     g.add_argument("--task", required=True, help="file with the project-specific task text")
-    sub.add_parser("inspect", help="check risky code, open questions and serious findings")
-    sub.add_parser("disprove", help="only the serious findings")
+    sub.add_parser("inspect", help="a second look at risky code and open questions")
+    sub.add_parser("judge", help="what is real, a repeat, worth fixing")
     sub.add_parser("show")
     a = ap.parse_args()
 
@@ -605,8 +643,9 @@ def main():
         before = len(plan.doc["agents"])
         if a.cmd == "inspect":
             inspect(plan)
+        elif a.cmd == "judge":
+            judge(plan)
         if a.cmd != "show":
-            disprove(plan)
             print("start these: " + ", ".join(x["id"] for x in plan.doc["agents"][before:]) if len(plan.doc["agents"]) > before
                   else "nothing left to check")
     plan.save()

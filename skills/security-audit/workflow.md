@@ -379,8 +379,8 @@ phases 0 to 3 are done, go on with step 2 below. LARGE: go on as written here.
    range it prints, and go on without waiting.
 5. Start the `inventory` agents, then `inventory.py join`.
 6. Start the `deep-dive` and `config` agents.
-7. Judge the scanner hits, close gaps, have risky code checked and serious
-   findings attacked (Phase 5, steps 4 to 6).
+7. Judge the scanner hits, close gaps, have risky code checked and every
+   candidate judged (Phase 5, steps 4 to 6).
 8. `merge-findings.py`, then `finish-audit.py` (Phases 7 and 8).
 9. End as §8 says.
 
@@ -403,7 +403,8 @@ Only when a baseline exists; otherwise say so and offer a full audit.
 2. `baseline.py changes --mode diff --base <ref>` (or `--mode fix-check`).
    Without a baseline, write `partitions.json` first.
 3. `plan-agents.py plan --mode diff` (or `fix-check`): one reviewer. Then
-   `merge-findings.py`, and for a HIGH or CRITICAL finding `plan-agents.py disprove`.
+   `merge-findings.py`, and when it found something `plan-agents.py judge`, that
+   agent, and `merge-findings.py` again.
 4. `finish-audit.py --fail-on HIGH`. It writes to `<output_dir>/last-diff/` and
    leaves the baseline alone. Exit 1 means a serious new finding, or an area
    nobody finished.
@@ -439,7 +440,7 @@ not write findings for categories no agent reviewed.
   is read twice and independently: plainly by a mid-size model at high effort, and
   function by function by the top model at medium effort. The top model also gets
   the riskiest functions, what the
-  readers were unsure about, and the attempt to disprove serious findings. Do not
+  readers were unsure about, and the judging of every candidate. Do not
   go below that, and do not raise everything to the top model. The user can change
   roles in `.claude-audit/config.json` under `models`.
 - **At most 8 at a time.** Each writes only its own files, so none can overwrite

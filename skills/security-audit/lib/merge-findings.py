@@ -107,6 +107,13 @@ class Merge:
             if left:
                 self.repair.append(f"inspect-{n}: {len(left)} places have no answer in inspect-out-{n}.json: {', '.join(left[:5])}")
                 self.gap(f"second look inspect-{n}", f"no answer for {len(left)} places, such as {', '.join(left[:8])}")
+        for f in sorted(CUR.glob("judge-in-*.json")):
+            n = f.stem.removeprefix("judge-in-")
+            told = {v.get("id") for v in read_json(CUR / f"verdicts-{n}.json", []) or []}
+            left = [r["id"] for r in read_json(f)["candidates"] if r["id"] not in told]
+            if left:
+                self.repair.append(f"judge-{n}: {len(left)} candidates have no verdict in verdicts-{n}.json: {', '.join(left[:5])}")
+                self.gap(f"judging, judge-{n}", f"no verdict on {len(left)} findings, such as {', '.join(left[:8])}; they stay in the main list")
         never = defaultdict(list)
         for (area, cat) in planned:
             if (area, cat) not in done:
@@ -126,13 +133,13 @@ class Merge:
             if not f.exists() or not f.stat().st_size:
                 continue
             got, problems = read_jsonl(f)
-            plain = f.name.startswith("phase-05-read-")
+            plain = f.name.startswith(("phase-05-read-", "phase-05-judge-"))
             if plain:  # these agents report the flaw only; the bookkeeping fields are filled in here
                 got = self.complete(got, f.stem.removeprefix("phase-05-"))
                 if not problems:
                     write_jsonl(f, got)
             r = subprocess.run([sys.executable, str(LIB / "validate-findings.py"), "--schema", str(LIB / "finding-schema.json"),
-                                "--cwe-map", str(LIB / "cwe-map.json"), *([] if plain else [
+                                *([] if plain else [
                                     "--require-capabilities", "auth,idor,token_scope,collection_scope"]),
                                 "--require-evidence-discipline", str(f)],
                                capture_output=True, text=True)
@@ -181,6 +188,7 @@ class Merge:
             r["severity"] = str(r.get("severity") or "MEDIUM").upper()
             r["title"], r["description"] = str(r.get("title") or "")[:120], str(r.get("description") or r.get("title") or "")[:800]
             cat = (cwes.get(r.get("cwe")) or {}).get("category")
+            cat = "config" if cat in ("llm", "agentic") else cat  # the number alone does not say that
             area = P.of(r["file"])
             for k, v in (("id", f"{agent}:{n:04d}"), ("category", cat if cat in schema else "config"),
                          ("partition", area["id"] if area else "global"), ("confidence", "LIKELY"),
@@ -224,8 +232,12 @@ class Merge:
         keep["owasp_ids"] = sorted({*(keep.get("owasp_ids") or []), *(drop.get("owasp_ids") or [])})
         sites = list(keep.get("sibling_sites") or [])
         have = {(norm_path(s.get("file")), s.get("line")) for s in sites} | {(keep["file"], keep["line"])}
-        extra = [s for s in [{"file": drop["file"], "line": drop["line"], "note": f"from {drop['id']}"}, *(drop.get("sibling_sites") or [])]
-                 if (norm_path(s.get("file")), s.get("line")) not in have]
+        extra = []
+        for s in [{"file": drop["file"], "line": drop["line"], "note": f"from {drop['id']}"}, *(drop.get("sibling_sites") or [])]:
+            place = (norm_path(s.get("file")), s.get("line") or 0)
+            if not any(place[0] == f and abs(place[1] - (n or 0)) <= 3 for f, n in have):  # the same few lines are one place
+                extra.append(s)
+                have.add(place)
         if extra:
             keep["sibling_sites"] = sites + extra
             keep.setdefault("sibling_pattern", drop.get("sibling_pattern") or "same flaw, reported separately")
@@ -260,7 +272,9 @@ class Merge:
         by = {r["id"]: r for r in out}
         alias = {a: r for r in out for a in r.get("aliases") or []}
         known = {f.get("id") for f in (self.base or {}).get("findings_carryover") or []}
-        for d in read_json(CUR / "duplicates.json", []):
+        judged = [{"keep": v["same_as"], "drop": [v["id"]]} for f in sorted(CUR.glob("verdicts-*.json")) for v in read_json(f, []) or []
+                  if v.get("id") and v.get("same_as") and v["same_as"] != v["id"]]
+        for d in read_json(CUR / "duplicates.json", []) + judged:
             keep = by.get(d["keep"]) or alias.get(d["keep"])
             for x in d["drop"]:
                 drop = by.get(x)
@@ -276,6 +290,7 @@ class Merge:
                 self.fold(keep, drop)
                 out.remove(drop)
                 by.pop(x)
+                alias.update({a: keep for a in keep["aliases"]})
         return out
 
     @staticmethod
@@ -300,6 +315,9 @@ class Merge:
         for f in [*sorted(CUR.glob("verdicts-*.json")), CUR / "lead-verdicts.json"]:
             for v in read_json(f, []) or []:
                 r = by.get(v.get("id"))
+                if r is not None and v.get("same_as") and v["id"] != r["id"]:
+                    self.heard.add(v["id"])  # a repeat: the verdict on the one it repeats counts
+                    continue
                 if r is None:
                     if last and v.get("id") not in self.heard:
                         print(f"note: {f.name}: no finding {v.get('id')}")
@@ -314,6 +332,10 @@ class Merge:
                 r["attacked"] = a
                 why = str(v.get("why") or "")
                 r["notes"] = f"Independent check: {why}"[:400]
+                if v["id"] == r["id"] or not v.get("same_as"):
+                    r["appendix"] = v.get("list") == "appendix"
+                    if not r["appendix"]:
+                        del r["appendix"]
                 if a == "partial" and v.get("protected_by"):
                     r["protected_by"] = str(v["protected_by"])[:300]
                 for k in ("preconditions", "postconditions"):
@@ -394,6 +416,8 @@ class Merge:
                     cur["id"] = f["id"]
                 cur["fingerprint"], cur["run_status"] = fp, "open"
                 cur["first_seen_at"] = f.get("first_seen_at") or base.get("created_at")
+                if f.get("appendix"):
+                    cur["appendix"] = True
                 cur["severity_history"] = (f.get("severity_history") or []) + (cur.get("severity_history") or [])
                 if RANK[cur["severity"]] < RANK[sev] and not any(h["run_id"] == self.run for h in cur["severity_history"]):
                     cur["severity"] = sev  # a lower rating needs a reason, and nobody gave one

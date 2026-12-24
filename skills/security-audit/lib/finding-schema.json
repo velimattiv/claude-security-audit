@@ -419,6 +419,10 @@
       "items": {"type": "string", "pattern": "^CWE-\\d+$"},
       "description": "Other kinds of flaw that joined reports named at the same place. Written by merge-findings.py."
     },
+    "appendix": {
+      "type": "boolean",
+      "description": "Judged true but minor: listed in the appendix, not in the main list, and not uploaded."
+    },
     "protected_by": {
       "type": [
         "string",

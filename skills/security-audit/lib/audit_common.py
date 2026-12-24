@@ -179,6 +179,11 @@ def is_protected(row):
     return bool(row.get("protected_by")) and RANK[severity(row)] < RANK["HIGH"]
 
 
+def is_minor(row):
+    """Judged true but not worth the main list. A serious one always is."""
+    return bool(row.get("appendix")) and RANK[severity(row)] < RANK["HIGH"]
+
+
 def line_text(line):
     return re.sub(r"\s+", " ", line).strip()
 

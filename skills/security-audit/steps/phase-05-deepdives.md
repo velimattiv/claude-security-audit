@@ -40,11 +40,11 @@ python3 "$SKILL_DIR/lib/plan-agents.py" add --id gap-1 --areas web-api,jobs --ca
 What stays open goes into `extra-gaps.json`: `[{"what","why","areas"}]`. List in
 `areas` only those that must be reviewed again next time.
 
-**6. The second look.** `merge-findings.py`, then `plan-agents.py inspect`, then
-start the agents it names and join again. They read the riskiest functions, decide
-what the first readers could not, and try to break every serious finding. If that
-turns up new serious ones, run `inspect` and the join once more. Never judge that
-a serious finding is wrong yourself: that is these agents' work.
+**6. The second look, then the judge.** `merge-findings.py`, `plan-agents.py
+inspect`, start the agents it names, join. Then `plan-agents.py judge`, start those,
+and join again. The judge decides what is real, what repeats another finding, and
+what is worth a place in the main list. Do not decide that yourself: a finding is
+never dropped or called wrong by the session that manages the audit.
 
 **Which agents, and why these.** In a measured comparison on a small application, a
 plain "find every flaw" prompt found more than a dozen specialised agents, at a
@@ -55,14 +55,19 @@ twentieth of the price. So that is the core:
 | `read-<n>` | a chunk of up to 12,000 lines, with a plain prompt (`templates/reader.md`) | Sonnet, high |
 | `sweep-<n>` | the same chunk, function by function (`deepdive/lens-weakness.md`) | Opus, medium |
 | `front<n>-*`, `back<n>-*` | access control, record ownership, injection and lists, across chunks | Sonnet, high |
-| `inspect-<n>` | the riskiest functions, open questions, combinations of findings | Opus, medium |
-| `disprove-<n>` | serious findings, to break them | Opus, medium |
+| `inspect-<n>` | large projects: the riskiest functions, open questions, combinations of findings | Opus, medium |
+| `judge-<n>` | every candidate: is it real, a repeat, worth fixing? | Opus, medium |
 
 Sonnet did the `sweep` pass twice as a test: it cost as much as Opus and added two
 flaws to the plain reading where Opus added four. One application, so weak evidence.
 
-The specialists run on large projects only. On a small one they added nothing; that
-they help on a large one is an assumption, not a measurement.
+The specialists and `inspect` run on large projects only. On a small one they added
+nothing; that they help on a large one is an assumption, not a measurement.
+
+`judge` replaced agents whose only task was to disprove. In a measured run those
+refuted none of 45 findings, and the report still listed 100 for 2,150 lines of
+code. What the judge calls minor goes to an appendix. A HIGH or CRITICAL finding
+never does.
 
 **A reader cannot pass on what it did not notice.** That is why a script, not a
 reader, chooses the risky functions. It looks for signs such as sign-in,
@@ -144,7 +149,6 @@ SKILL_DIR=$(cat .claude-audit/.skill-dir)
 [ -n "$SKILL_DIR" ] || { echo "ERROR: SKILL_DIR not resolved"; exit 1; }
 python3 "$SKILL_DIR/lib/validate-findings.py" \
     --schema "$SKILL_DIR/lib/finding-schema.json" \
-    --cwe-map "$SKILL_DIR/lib/cwe-map.json" \
     --require-capabilities auth,idor,token_scope,collection_scope \
     --require-evidence-discipline <file>
 ```
@@ -164,7 +168,7 @@ populate:
 - `evidence_class` — for a Phase-5 sub-agent this is **always**
   `agent_judgement`. Cross-referencing a Phase-4 SARIF row adds a `scanner`
   entry to `sources[]`; it does **not** make the row `external_scanner`.
-- `cwe` — look up in `lib/cwe-map.json`; fall back to `CWE-1007` only if
+- `cwe` — the most specific one, listed in `lib/cwe-map.json` or not; `CWE-1007` only if
   absolutely no better mapping exists
 - `owasp_ids[]` — see §5.4 below
 - `title` (≤120 chars), `description` (≤800 chars)

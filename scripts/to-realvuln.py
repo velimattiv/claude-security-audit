@@ -6,7 +6,8 @@
 RealVuln (https://github.com/kolega-ai/Real-Vuln-Benchmark) reads Semgrep-style
 JSON and matches on file, CWE and line. Each place in `sibling_sites` becomes a
 result of its own, because the benchmark labels every place. Open questions
-(`decided: false`) are left out: the audit did not claim them.
+(`decided: false`) and the appendix are left out: the audit does not put them
+forward. Flaws behind a guardrail are included.
 See docs/BENCHMARKS.md for how to run a fair comparison.
 """
 import json
@@ -16,7 +17,7 @@ import sys
 def convert(doc):
     out, seen = [], set()
     for f in doc["findings"]:
-        if not f.get("decided", True) or f["severity"] == "INFO":
+        if not f.get("decided", True) or f.get("appendix") or f["severity"] == "INFO":
             continue
         for place in [f, *(f.get("sibling_sites") or [])]:
             key = (place.get("file"), place.get("line"), f["cwe"])

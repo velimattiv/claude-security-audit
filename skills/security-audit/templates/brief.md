@@ -47,7 +47,7 @@ Also:
 - **A serious suspicion you disproved** (the code is right, or the input cannot get there in any setup; a control elsewhere is `protected_by`, not a disproof)**:** severity INFO, category "methodology", `attacked` "refuted", `refutation_scope` (what you examined and how, at most 400 characters), `notes` "refutes: ...", no postconditions. At most 8, only for things a reader would worry about.
 
 Validate each file and fix it until this exits 0:
-`python3 "{{skill_dir}}/lib/validate-findings.py" --schema "{{skill_dir}}/lib/finding-schema.json" --cwe-map "{{skill_dir}}/lib/cwe-map.json" --require-capabilities auth,idor,token_scope,collection_scope --require-evidence-discipline <file>`
+`python3 "{{skill_dir}}/lib/validate-findings.py" --schema "{{skill_dir}}/lib/finding-schema.json" --require-capabilities auth,idor,token_scope,collection_scope --require-evidence-discipline <file>`
 
 **Known findings in your areas:** do not file them again. Check each one that falls in your categories against today's code and write `.claude-audit/current/phase-05-known-<agent id>.json`: `[{"id", "status", "evidence", "line"}]`.
 - `status` is `open`, `fixed`, `gone` (the code was removed) or `accepted` (its `decision` says it was accepted, and that reason still holds).
