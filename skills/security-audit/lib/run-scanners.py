@@ -10,7 +10,7 @@ A tool that is missing, fails or times out becomes a coverage gap. It is never
 read as "no findings".
 
 Usage:
-  run-scanners.py [--with trufflehog,sbom,grype,kube-linter,hadolint]
+  run-scanners.py [--with trufflehog,sbom,grype,kube-linter,hadolint,psalm]
                   [--skip gitleaks-history] [--timeout 1200] [--jobs 3]
 """
 import argparse
@@ -31,7 +31,7 @@ from audit_common import (CUR, LIB, die, now, output_dir, read_json, repo_files,
 
 OUT = CUR / "phase-04-scanners"
 SKIP_DIRS = ["node_modules", ".claude-audit"]
-OPTIONAL = ["trufflehog", "sbom", "grype", "kube-linter", "hadolint"]
+OPTIONAL = ["trufflehog", "sbom", "grype", "kube-linter", "hadolint", "psalm"]
 WRAPPER_TOOLS = {"semgrep", "osv", "gitleaks", "gitleaks-history", "trufflehog", "trivy", "zizmor"}
 
 # manifest -> lockfiles that make its dependencies checkable
@@ -105,6 +105,7 @@ def tools(files):
                                   "--no-exit-on-warn"], None if has(r"(^|/)config/routes\.rb$") else "not a Rails project"),
         "govulncheck": ("govulncheck", ["govulncheck", "-format", "sarif", "./..."],
                         None if "go.mod" in files else "no go.mod at the root"),
+        # Opt-in: Psalm loads the project's own plugins and autoloader, so it runs the project's code.
         "psalm": ("psalm", ["psalm", "--taint-analysis", f"--report={out('psalm')}"],
                   None if has(r"(^|/)psalm\.xml(\.dist)?$") else "no psalm.xml"),
         # Opt-in. Verification sends each secret it finds to the provider that
@@ -280,6 +281,14 @@ def main():
     skip = {x for x in a.skip.split(",") if x}
     if extra - set(OPTIONAL) or skip - set(spec):
         die(f"unknown tool: {', '.join(sorted((extra - set(OPTIONAL)) | (skip - set(spec))))}")
+    withheld = {}
+    if any(re.search(r"(^|/)psalm\.xml(\.dist)?$", f) for f in files) and "psalm" not in extra:
+        withheld["psalm"] = "it would run the project's own code; use --with psalm if you trust it"
+    own = [f for f in files if re.search(r"(^|/)\.checkov\.ya?ml$", f)
+           and "external-check" in Path(f).read_text(encoding="utf-8", errors="replace")]
+    if own:
+        withheld["checkov"] = f"{own[0]} makes it run code from the project"
+        skip.add("checkov")
     names = [n for n in spec if (n not in OPTIONAL or n in extra) and n not in skip]
 
     if OUT.exists():
@@ -290,7 +299,7 @@ def main():
     with cf.ThreadPoolExecutor(max(1, a.jobs)) as ex:
         rows = list(ex.map(lambda n: run_one(n, spec[n], a.timeout, wrapper), names))
     rows += [{"name": n, "status": "turned_off", "invocation": "skipped", "finding_count": None,
-              "notes": "skipped on request"} for n in sorted(skip)]
+              "notes": withheld.get(n, "skipped on request")} for n in sorted(skip | set(withheld))]
 
     redact()
     trufflehog_sarif()

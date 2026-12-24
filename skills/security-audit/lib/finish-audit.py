@@ -108,6 +108,8 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     for src, dst in OUTPUTS.items():
         shutil.copyfile(CUR / src, out / dst)
+    if (CUR / "findings.cyclonedx.json").exists():  # only when an SBOM was asked for
+        shutil.copyfile(CUR / "findings.cyclonedx.json", out / "findings.cyclonedx.json")
     write_text(CUR / "phase-07.done", now() + "\n")
     print(f"written to {out}/")
 
@@ -118,7 +120,7 @@ def main():
         for g in read_jsonl(CUR / "phase-07-governance.jsonl")[0]:
             print(f"  {g['title']}")
         code = 1
-    if not diff and not plan.get("scope"):
+    if not diff and not plan.get("scope") and not plan.get("only_categories"):
         r = subprocess.run([sys.executable, str(LIB / "baseline.py"), "write"], capture_output=True, text=True)
         print((r.stdout + r.stderr).strip())
         code = max(code, 1 if r.returncode else 0)

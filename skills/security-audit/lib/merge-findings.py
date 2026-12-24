@@ -22,7 +22,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from audit_common import (CUR, LIB, RANK, SEVERITIES, die, fingerprint, git, load_sibling,  # noqa: E402
+from audit_common import (CUR, LIB, RANK, SEVERITIES, fingerprint, git, identity, line_text, load_sibling,  # noqa: E402
                           norm_path, now, read_json, read_jsonl, write_json, write_jsonl)
 
 NEEDED = ("id", "severity", "category", "partition", "file", "line", "cwe", "title")
@@ -30,9 +30,21 @@ composer = load_sibling("compose-attack-paths.py")
 baseline = load_sibling("baseline.py")
 
 
+def same_line(f):
+    """Is the flagged line still in the file, word for word?"""
+    try:
+        lines = Path(norm_path(f.get("file"))).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return False
+    return any(f.get("fingerprint") == identity(f, text, n) for text in {line_text(x) for x in lines} for n in range(5))
+
+
 class Merge:
     def __init__(self):
         self.gaps, self.areas, self.repair = [], set(), []
+        self.due = {"known": [], "shared": [], "config": False}  # unfinished work that belongs to no single area
+        self.base, self.decisions = baseline.previous()
+        self.heard = set()  # findings that a verdict of this run was applied to
         self.run = (read_json(CUR / "phase-00-profile.json", {}) or {}).get("audit_id") or now()
         self.head = (git("rev-parse", "HEAD") or "").strip()
         self.plan = read_json(CUR / "agent-plan.json", required=True)
@@ -60,6 +72,12 @@ class Merge:
                     missing.append(o)
             if a["stage"] == "deep-dive" and self.plan["mode"] in ("diff", "fix-check") and missing:
                 self.areas |= set(a["areas"])
+            if missing and a["stage"] == "config":
+                self.due["config"] = True
+            if missing and a["id"] == "shared-controls":
+                ch = read_json(CUR / "changes.json", {}) or {}
+                self.due["shared"] = [{"path": s["path"], "used_by": s["used_by"], "since": s.get("since") or ch.get("baseline_commit")}
+                                      for s in ch.get("shared_controls") or []]
             if missing:
                 self.repair.append(f"{a['id']}: no finished {', '.join(missing[:4])}" + (" ..." if len(missing) > 4 else ""))
                 self.gap(f"agent {a['id']} ({', '.join(a['areas'])[:80] or a['stage']})",
@@ -112,7 +130,8 @@ class Merge:
             r["evidence_class"], r["run_status"] = "heuristic_inventory", "new"
             r.pop("postconditions", None), r.pop("preconditions", None)
             r["file"] = norm_path(r["file"])
-        ids = Counter()
+        # an agent numbers from 1 again and can hit the id of a known finding
+        ids = Counter({f["id"]: 1 for f in (self.base or {}).get("findings_carryover") or [] if f.get("id")})
         for r in rows + leads:
             ids[r["id"]] += 1
             if ids[r["id"]] > 1:
@@ -193,15 +212,17 @@ class Merge:
         return pairs
 
     # --- the independent check ----------------------------------------------
-    def verdicts(self, rows):
+    def verdicts(self, rows, last=False):
         by = {r["id"]: r for r in rows}
         by.update({a: r for r in rows for a in r.get("aliases") or [] if a not in by})
         for f in [*sorted(CUR.glob("verdicts-*.json")), CUR / "lead-verdicts.json"]:
             for v in read_json(f, []) or []:
                 r = by.get(v.get("id"))
                 if r is None:
-                    print(f"note: {f.name}: no finding {v.get('id')}")
+                    if last and v.get("id") not in self.heard:
+                        print(f"note: {f.name}: no finding {v.get('id')}")
                     continue
+                self.heard |= {r["id"], v["id"]}
                 a = v.get("attacked")
                 if a == "refuted" and not str(v.get("refutation_scope") or "").strip():
                     self.gap(f"verdict on {r['id']}", "called refuted without saying what was examined; kept as a finding")
@@ -227,11 +248,17 @@ class Merge:
 
     # --- the last audit -------------------------------------------------------
     def with_baseline(self, rows):
-        base = baseline.load(required=False)
+        base = self.base
+        last = {d["fingerprint"]: d for d in self.decisions}
         if not base:
+            for r in rows:  # only decisions taken since this same run saved its first baseline
+                self.decided(r, last.get(r["fingerprint"]))
             return rows
         write_json(CUR / "baseline-used.json", base)
         bidx, drift = composer.baseline_index(base)
+        twice = baseline.shared_ids(base)
+        diff = self.plan["mode"] in ("diff", "fix-check")
+        ended = {f.get("fingerprint"): f for f in base.get("closed") or []}
         status = defaultdict(list)
         for f in sorted(CUR.glob("phase-05-known-*.json")):
             for x in read_json(f, []) or []:
@@ -248,12 +275,18 @@ class Merge:
             if entry is not None and fp not in again and entry.get("evidence_class") not in ("heuristic_inventory", "governance"):
                 again[fp] = r
             elif r["fingerprint"] in dismissed:
-                r.update(attacked="refuted", refutation_scope=dismissed[r["fingerprint"]].get("refutation_scope") or "Dismissed earlier")
+                r.update(attacked="refuted", dismissed_by_person=True,
+                         refutation_scope=dismissed[r["fingerprint"]].get("refutation_scope") or "Dismissed earlier")
+            elif r["fingerprint"] in ended:  # it was fixed once
+                r["run_status"] = "reopened"
+                r["first_seen_at"] = ended[r["fingerprint"]].get("first_seen_at") or base.get("created_at")
+            else:
+                self.decided(r, last.get(r["fingerprint"]))
         out = [r for r in rows]
         for f in base.get("findings_carryover") or []:
             fp = f.get("fingerprint") or composer.fingerprint_of(f)
             sev = f.get("severity") if f.get("severity") in RANK else "INFO"
-            fid = f.get("id") or fp
+            fid = fp if not f.get("id") or f["id"] in twice else f["id"]
             if f.get("evidence_class") in ("heuristic_inventory", "governance") or f.get("category") == "methodology":
                 if RANK[sev] >= RANK["HIGH"]:
                     out.append(self.close(f, fp, fid, "rescoped", "Raised by a mechanical check or about the audit itself. "
@@ -263,18 +296,19 @@ class Merge:
             states = {s.get("status") for s in said}
             proof = next((s for s in said if s.get("status") in ("fixed", "gone") and str(s.get("evidence") or "").strip()), None)
             accepted = baseline.is_accepted(f)
+            expired = not accepted and (f.get("lifecycle") or {}).get("state") == "accepted"
             if fp in again:
                 cur = again[fp]
+                same_code = cur["fingerprint"] == fp or same_line(f)
                 cur["fingerprint"], cur["run_status"] = fp, "open"
                 cur["first_seen_at"] = f.get("first_seen_at") or base.get("created_at")
                 cur["severity_history"] = (f.get("severity_history") or []) + (cur.get("severity_history") or [])
                 if RANK[cur["severity"]] < RANK[sev] and not any(h["run_id"] == self.run for h in cur["severity_history"]):
                     cur["severity"] = sev  # a lower rating needs a reason, and nobody gave one
-                if accepted:
-                    if fp in recheck:
-                        cur["run_status"] = "reopened"
-                    else:
-                        cur["run_status"], cur["lifecycle"] = "accepted", f["lifecycle"]
+                if accepted and same_code and RANK[cur["severity"]] <= RANK[sev]:
+                    cur["run_status"], cur["lifecycle"] = "accepted", f["lifecycle"]
+                elif accepted or expired:  # the code changed, it got worse, or the date passed
+                    cur["run_status"] = "reopened"
                 continue
             if proof and not states & {"open", "accepted"}:
                 fixed = proof["status"] == "fixed"
@@ -299,13 +333,15 @@ class Merge:
             row["run_status"] = "open"
             if accepted:
                 row["run_status"] = "accepted"
-                if "open" in states and fp in recheck:
+                if "open" in states and fp in recheck and not same_line(f):
                     row["run_status"] = "reopened"
                     row["lifecycle"] = {"state": "open"}
-            elif (f.get("lifecycle") or {}).get("state") == "accepted":  # the date has passed
-                row["run_status"], row["lifecycle"] = "reopened", {"state": "open"}
+            elif expired:  # that is not the fault of the change a diff reviews
+                row["run_status"], row["lifecycle"] = "open" if diff else "reopened", {"state": "open"}
                 row["notes"] = "The acceptance has expired. " + row.get("notes", "")
                 row["notes"] = row["notes"][:400]
+            if fp in recheck and not (proof or states & {"open", "accepted"}):
+                self.due["known"].append(fp)
             if fp in recheck and not said:
                 self.gap(f"known finding {fid}", "it was due for a recheck and nobody reported on it; it stays open", [])
             elif states & {"fixed", "gone"} and not proof:
@@ -314,6 +350,12 @@ class Merge:
                 self.gap(f"known finding {fid}", "two agents disagree on whether it is fixed; it stays open", [])
             out.append(row)
         return out
+
+    def decided(self, r, d):
+        if d and d["state"] == "false-positive":
+            r.update(attacked="refuted", dismissed_by_person=True, refutation_scope=baseline.dismissal(d))
+        elif d and d["state"] != "open" and baseline.is_accepted({"lifecycle": baseline.lifecycle(d)}):
+            r["run_status"], r["lifecycle"] = "accepted", baseline.lifecycle(d)
 
     def close(self, f, fp, fid, kind, why):
         row = {"id": fid, "fingerprint": fp, "title": f.get("title") or fid, "severity": "INFO", "confidence": f.get("confidence") or "LIKELY",
@@ -356,7 +398,7 @@ def main():
         r["fingerprint"] = fingerprint(r, taken)
         taken.add(r["fingerprint"])
     rows = m.with_baseline(rows)
-    m.verdicts([r for r in rows if r["run_status"] in ("open", "reopened") and not r.get("attacked")])
+    m.verdicts([r for r in rows if r["run_status"] in ("open", "reopened") and r["id"] not in m.heard], last=True)
     pairs = m.suggest(rows)
     for r in rows:
         # what was disproved or closed must not lend its effects to an attack chain
@@ -377,7 +419,7 @@ def main():
     ch = read_json(CUR / "changes.json", {}) or {}
     if ch.get("without_area"):
         m.gap("new source files", f"they belong to no area: {', '.join(ch['without_area'][:10])}")
-    write_json(CUR / "coverage-gaps.json", {"gaps": m.gaps, "areas": sorted(m.areas)})
+    write_json(CUR / "coverage-gaps.json", {"at": baseline.exact_now(), "gaps": m.gaps, "areas": sorted(m.areas), "due": m.due})
     write_jsonl(CUR / "phase-07-findings-annexed.jsonl", rows + leads)
 
     live = [r for r in rows if r["run_status"] != "closed" and r.get("attacked") != "refuted" and r["category"] != "methodology"]

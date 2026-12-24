@@ -8,8 +8,9 @@ worth, and how to find out.
 - One audit of one 235,000-line TypeScript application. Its reviewers' findings
   were later checked by engineers: 86 of 89 serious ones were real. That was v2.5,
   with other models.
-- The agent setup v3 uses as its default ran once, on the same application. It
-  found 1 HIGH, 5 MEDIUM and 28 LOW. Nobody knows what it missed.
+- The agent setup v3 uses as its default ran once, on one large application. It
+  found serious flaws, at about a fifth of what an earlier all-Opus audit of another
+  codebase cost. Nobody knows what it missed.
 - The example application tests in `tests/e2e/` use Juice Shop, DVWA and crAPI.
   Their flaws are described all over the internet, so a model may recognise them
   instead of finding them. They show that the skill runs, not that it is good.

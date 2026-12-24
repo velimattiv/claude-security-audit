@@ -261,12 +261,14 @@ def plan_update(plan, P, cats, a, profile):
     if ch.get("shared_controls"):
         areas = sorted({a for s in ch["shared_controls"] for a in s["used_by"]} & set(rows)) or P.ids()[:1]
         plan.add("shared-controls", "deep-dive", "critical", areas, [c for c in cats if c in ("auth", "idor", "token_scope",
-                 "crypto", "collection_scope")] or cats, ".shared", SHARED_TASK, files=[s["path"] for s in ch["shared_controls"]])
+                 "crypto", "collection_scope")] or cats, ".shared", SHARED_TASK, files=[
+                     s["path"] + (f" (not reviewed since {s['since'][:12]})" if s.get("since") else "") for s in ch["shared_controls"]])
     elsewhere = known - set(rows) - {None}
-    if ch.get("config_changed") or elsewhere:
+    if ch.get("config_changed") or ch.get("config_due") or elsewhere:
         plan.add("config", "config", "deep", [], [], outputs=["phase-06-config.json"], cost="config",
                  files=ch.get("config_changed"), task=CONFIG_TASK.format(skill=SKILL)
-                 + " This is an update: cover only what the changed files affect, and the known findings with \"recheck\": true"
+                 + (" The last audit did not finish this task, so cover all of it, and" if ch.get("config_due") else
+                    " This is an update: cover only what the changed files affect, and") + " the known findings with \"recheck\": true"
                  " that belong to no area.")
     if not plan.doc["agents"]:
         print("Nothing that needs a reviewer has changed.")
@@ -307,7 +309,7 @@ full-depth area to .claude-audit/current/phase-06-stride/<area>.md. Also recheck
 
 SHARED_TASK = """These files are controls that many areas rely on, and they changed. First decide what each control
 guaranteed before and what it guarantees now: `git diff` against the commit in .claude-audit/current/changes.json
-(`baseline_commit`). Then check the callers: is any of them now unprotected, or protected by less? Sample by kind of
+(`baseline_commit`), or against the commit named beside the file. Then check the callers: is any of them now unprotected, or protected by less? Sample by kind of
 caller, not alphabetically, and say how many you checked out of how many."""
 
 DISPROVE_TASK = """You did not write the findings below. Try to disprove each one.
@@ -376,7 +378,7 @@ def main():
         if not parts:
             die("no full-depth area to review")
         write_brief()
-        plan = Plan({"generated_at": now(), "mode": a.mode, "scope": scope or None, "agents": []})
+        plan = Plan({"generated_at": now(), "mode": a.mode, "scope": scope or None, "only_categories": bool(a.categories), "agents": []})
         if scope:
             write_text(CUR / "brief.md", (CUR / "brief.md").read_text().replace(
                 "## What counts here", f"**This audit covers only `{scope}`.** Read outside it to trace a path, but "

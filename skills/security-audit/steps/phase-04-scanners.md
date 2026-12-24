@@ -21,11 +21,13 @@ the short files the agents read, and names what was not covered.
 | gitleaks | secrets, in files and in git history | always |
 | trivy | infrastructure misconfiguration | always |
 | zizmor | GitHub Actions flaws | when there are workflows |
-| trufflehog, sbom, grype, kube-linter, hadolint | see `lib/scanner-bundle.md` | with `--with <name>` |
+| trufflehog, sbom, grype, kube-linter, hadolint, psalm | see `lib/scanner-bundle.md` | with `--with <name>` |
 
 - A scanner that is missing, fails or times out is a **gap**, never "no
   findings". Do not stop for it. Tell the user once that
   `scripts/install-scanners.sh` installs what is missing.
+- **psalm** loads the project's plugins and autoloader, so it runs the project's
+  code. Use it only on code the user trusts.
 - **trufflehog** sends each secret it finds to the service it belongs to, to
   see whether it works. Use it only when the user agrees to that.
 - Scanner hits are hints. Agents read them, and you judge the rest in Phase 5,

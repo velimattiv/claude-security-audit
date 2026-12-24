@@ -105,17 +105,27 @@ def norm_path(p):
 
 
 def git(*args):
-    r = subprocess.run(["git", *args], capture_output=True, text=True)
+    # a file in another encoding must not stop the audit
+    r = subprocess.run(["git", *args], capture_output=True, text=True, encoding="utf-8", errors="replace")
     return r.stdout if r.returncode == 0 else None
 
 
+def own_output(path):
+    """Is this one of the audit's own results? Reviewing those would feed the last report back in."""
+    out = os.path.normpath(output_dir()).replace(os.sep, "/")
+    names = ("security-audit-report.md", "security-audit-baseline.json", "findings.json", "findings.sarif", "findings.cyclonedx.json")
+    if path.startswith(str(AUDIT) + "/"):
+        return True
+    return path in names if out == "." else path.startswith(out + "/")
+
+
 def repo_files():
-    """Tracked files plus untracked files git does not ignore."""
+    """Tracked files plus untracked files git does not ignore, without the audit's own."""
     out = git("ls-files", "-z", "--cached", "--others", "--exclude-standard")
     if out is None:
         die("not a git repository")
     return sorted({f for f in out.split("\0") if f and os.path.isfile(f)
-                   and not f.startswith(str(AUDIT) + "/")})
+                   and not own_output(f)})
 
 
 def file_hash(path):
@@ -164,22 +174,28 @@ def severity(row):
     return row.get("severity_computed") or row.get("severity") or "INFO"
 
 
-def fingerprint(row, taken=None):
+def line_text(line):
+    return re.sub(r"\s+", " ", line).strip()
+
+
+def identity(row, text, n=0):
+    base = f"{norm_path(row.get('file'))}|{row.get('cwe')}|{row.get('category')}|{text or 'title:' + str(row.get('title'))}"
+    return hashlib.sha1((base + (f"|{n}" if n else "")).encode()).hexdigest()[:12]
+
+
+def fingerprint(row, taken=()):
     """Identity that survives line moves: the flagged line's text, not its number.
 
-    `taken` maps fingerprints already used in this run to their row, so two
-    identical lines in one file still get different identities.
+    `taken` holds identities already used in this run, so two identical lines
+    in one file still get different ones.
     """
-    path = norm_path(row.get("file"))
     text = ""
     try:
-        lines = Path(path).read_text(encoding="utf-8", errors="replace").splitlines()
-        text = re.sub(r"\s+", " ", lines[int(row["line"]) - 1]).strip()
+        lines = Path(norm_path(row.get("file"))).read_text(encoding="utf-8", errors="replace").splitlines()
+        text = line_text(lines[int(row["line"]) - 1])
     except (OSError, ValueError, KeyError, IndexError, TypeError):
         pass
-    base = f"{path}|{row.get('cwe')}|{row.get('category')}|{text or 'title:' + str(row.get('title'))}"
-    for n in range(1000):
-        fp = hashlib.sha1((base + (f"|{n}" if n else "")).encode()).hexdigest()[:12]
-        if taken is None or fp not in taken:
-            return fp
-    die("could not derive a unique fingerprint")
+    n = 0
+    while (fp := identity(row, text, n)) in taken:
+        n += 1
+    return fp

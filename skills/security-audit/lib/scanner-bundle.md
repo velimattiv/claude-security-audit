@@ -3,8 +3,8 @@
 Companion to `steps/phase-04-scanners.md`. `lib/run-scanners.py` holds the exact
 calls and is authoritative; `scripts/install-scanners.sh` holds the versions.
 **Always:** semgrep, osv-scanner, gitleaks, trivy, zizmor. **When the project
-matches:** checkov, brakeman, govulncheck, psalm. **On request** (`--with`):
-trufflehog, hadolint, grype, kube-linter, sbom.
+matches:** checkov, brakeman, govulncheck. **On request** (`--with`):
+trufflehog, hadolint, grype, kube-linter, sbom, psalm (it runs the project's code).
 
 ## Always, and on request
 
@@ -59,7 +59,7 @@ trufflehog, hadolint, grype, kube-linter, sbom.
 - **Invoke.**
   - Full repo: `trivy fs --scanners misconfig --format sarif --output phase-04-scanners/trivy.sarif .`
   - IaC only: `trivy config -f sarif -o phase-04-scanners/trivy-iac.sarif .`
-  - SBOM: `trivy fs --format cyclonedx -o phase-04-scanners/sbom.cyclonedx.json .`
+  - SBOM, on request: `trivy fs --format cyclonedx --output .claude-audit/current/findings.cyclonedx.json .`
 - **License.** Apache-2.0.
 
 ### hadolint (on request)

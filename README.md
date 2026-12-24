@@ -160,9 +160,10 @@ instructions are tested, the quality of its audits is not.
 | Merge, compare with the last audit, rate, report, save the baseline | script |
 
 **Cost.** The first full audit of a 235,000-line application (excluding tests) took
-32 agents, about 35 minutes of agent time and about $67 at list prices. That is one
+32 agents, about 35 minutes and about $67 at list prices. That is one
 measurement. The skill prints an estimate before it starts. An update reviews only
-changed areas and costs a fraction of that; `diff` is one or two agents.
+changed areas and `diff` uses one or two agents, so they should cost far less. That is not
+measured yet.
 
 ## Install
 
@@ -296,9 +297,9 @@ Treat Path B as "sandboxed scanners," not "sandboxed audit."
   **gitleaks**: secrets, also in git history. **trivy**: infrastructure files.
   **zizmor**: GitHub Actions.
 - When the project matches and the tool is installed: checkov (Terraform),
-  brakeman (Rails), govulncheck (Go), psalm (PHP).
-- On request: trufflehog (it contacts the provider of each secret it finds),
-  hadolint, grype, kube-linter, and an SBOM.
+  brakeman (Rails), govulncheck (Go).
+- On request: trufflehog (it contacts the provider of each secret it finds), psalm
+  (it runs the project's own code), hadolint, grype, kube-linter, and an SBOM.
 
 If a scanner is missing, the audit goes on and the report lists the gap. **Never hard-fails** for a missing
 scanner.

@@ -1,7 +1,7 @@
 # Output Routing
 
 Defines where `/security-audit` writes its **deliverables**. Resolved once in
-the workflow preflight (`workflow.md §0.5`) and persisted so `mode: delta` and
+the workflow preflight (`workflow.md §3.5`) and persisted so `mode: update` and
 `mode: report` reuse the same location. Introduced in v2.1; replaces the v2.0
 `_bmad-output/` auto-detect entirely (there is no BMAD coupling anymore).
 
@@ -9,7 +9,7 @@ the workflow preflight (`workflow.md §0.5`) and persisted so `mode: delta` and
 
 1. **Blackboard (working state)** — `.claude-audit/` (gitignored). Canonical;
    the artifact contract (`manifest.yaml`) keys off it. **Never relocated** —
-   moving it would break delta mode, the saga markers, and CI gating.
+   moving it would break updates, the saga markers, and CI gating.
    - `.claude-audit/current/` — per-phase artifacts, `findings.sarif`,
      `findings.json`, `phase-NN.done` markers.
    - `.claude-audit/baseline.json` — full baseline.
@@ -48,18 +48,18 @@ After resolution, merge `{"output_dir": "<resolved>"}` into
 `.claude-audit/config.json` (do not clobber other keys). All later phases read
 `output_dir` from there.
 
-## Delta / report-only baseline discovery
+## Finding the baseline
 
-`mode: delta` and `mode: report` resolve the pruned baseline by:
+`mode: update` and `mode: report` resolve the pruned baseline by:
 
 1. `output:` arg dir → `<arg>/security-audit-baseline.json`
 2. `.claude-audit/config.json` `.output_dir` → `<dir>/security-audit-baseline.json`
 3. default `docs/security-audit-output/security-audit-baseline.json`
 4. **legacy fallback** `docs/security-audit-baseline.json` (pre-v2.1 layout)
 
-Because the default dir is tracked, fresh-clone delta works with no args.
+Because the default dir is tracked, an update on a fresh clone works with no args.
 `.claude-audit/config.json` is gitignored working state and is **absent on a
-fresh clone** — a CI delta run that uses a NON-default output dir MUST pass
+fresh clone** — a CI update that uses a NON-default output dir MUST pass
 `output:` so the baseline is found.
 
 ## Consumer `.gitignore` recipe (applied, not suggested — v2.6.1)

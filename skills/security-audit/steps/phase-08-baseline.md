@@ -27,7 +27,8 @@ something, say so in the summary: see `phase-07-synthesis.md §7.10a`.
 
 ## When no baseline is written
 
-- After a `diff`, a `fix-check` or a scoped audit: they saw only a part.
+- After a `diff`, a `fix-check`, or an audit of one path or some categories: they
+  saw only a part.
 - When a serious finding was lowered or vanished with no recorded reason (R4). If
   such a run could save itself, the next one would have nothing to compare with
   and the mistake would become the truth. Record the reason, do not just run

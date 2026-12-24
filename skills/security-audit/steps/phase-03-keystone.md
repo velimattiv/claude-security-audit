@@ -15,7 +15,7 @@
 **Goal.** Identify files whose modification invalidates many audit rows at
 once — auth middleware, session config, crypto bootstrap, CORS/CSP policy,
 error handlers, config loaders. These are **keystone files**. Delta mode
-(Phase 8 + `mode: delta`) uses the index to cascade invalidation; a change
+(`mode: update`) uses the index to cascade invalidation; a change
 to an auth middleware invalidates every route in the auth matrix, not just
 the middleware's file.
 
@@ -164,19 +164,12 @@ Write to `.claude-audit/cache/keystone-files.json`:
 
 Write `.claude-audit/current/phase-03.done`.
 
-## 3.5 — Invalidation semantics (used by delta mode in M6)
+## 3.5 — How this index is used
 
-A downstream invalidator reads `keystone-files.json` and applies:
-
-- **Any keystone file changed** → invalidate the entire auth matrix (Phase 5
-  category 1) and re-run Phase 6 config audit in full.
-- **Config loader changed** → invalidate Phase 6 and every surface whose
-  `auth_middleware` list includes a loader-derived symbol.
-- **Crypto export changed** → invalidate Phase 5 category 5 for every
-  partition that imports the crypto module.
-
-This phase does not perform invalidation itself — it only produces the
-lookup index. M6 consumes it.
+When one of these files changes, `baseline.py changes` lists it as a shared
+control, and `plan-agents.py` gives it an agent of its own that compares what the
+control guaranteed before and now, and checks its callers in the areas of
+`partitions[]`. So list every area that relies on a file.
 
 ## 3.6 — Report to user
 
@@ -187,13 +180,13 @@ lookup index. M6 consumes it.
 
 - **No auth system detected.** If `profile.auth.middleware_paths` is empty
   and no grep hits fire, emit `keystone_files: []` with an entry in `notes`
-  so delta mode falls back to "invalidate everything on any change".
+  so that a reader knows no shared control is tracked.
 - **Very large config loaders.** If a file matches the `config_loader`
   pattern but is >1000 lines, tag it with a second reason `oversize_config`
-  so M6 documentation can suggest splitting it.
+  so the report can suggest splitting it.
 - **Shared keystone across partitions.** A library-level auth file imported
   by multiple partitions. Record all partitions in the `partitions[]` field;
-  delta invalidation then cascades into each.
+  a change in it then reaches each of them.
 
 ---
 

@@ -19,6 +19,8 @@ model from start to finish.
 - **Scripts for the bookkeeping:** scanners, agent plan and cost estimate, merge,
   report, baseline, GitHub upload. The lead no longer writes these by hand.
 - **Decisions are remembered:** accepted, deferred and false positive.
+  They are a log in the baseline, combined across clones. A pull request cannot
+  dismiss its own findings: `diff` reads decisions from the commit it started from.
 - **Gaps are reported:** missing scanners, failed agents, unread areas, dependencies
   without a lockfile. An unread area stays due until someone reads it.
 - **An exposure review:** forgotten admin tools, source maps, default credentials,
@@ -51,6 +53,8 @@ model from start to finish.
   was installed. It now uses the skill's own copy only.
 - The installer kept its backup inside the skills folder, where harnesses loaded it
   as a second skill (#48). Backups now go to `skill-backups/` beside it.
+- Psalm and Checkov could run the audited project's own code. Psalm now runs on
+  request only, and Checkov is held back when the project's configuration loads code.
 - An acceptance with a plain date as its expiry crashed the severity gate.
 
 ### Changed

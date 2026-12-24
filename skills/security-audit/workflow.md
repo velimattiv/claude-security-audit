@@ -38,7 +38,7 @@ A `/security-audit` run is **only valid** when it produces, on disk, all of:
 
 **Producing only the human report is INVALID.** You will be tempted to
 short-circuit when you see Juice Shop / a small repo / a tight time
-budget — *do not*. The blackboard artifacts are how delta mode, SARIF
+budget — *do not*. The blackboard artifacts are how updates, SARIF
 upload, baseline diffing, and PR-gating CI integrations actually work.
 A report with no artifacts is a regression to v1.
 
@@ -108,9 +108,8 @@ harnesses: `$HOME/.claude/skills/security-audit`,
 `$HOME/.agents/skills/security-audit`, `.claude/skills/security-audit`,
 `.github/skills/security-audit`, `.agents/skills/security-audit`, then the
 in-repo development path. `AUDIT_SKILL_DIR` overrides discovery when an
-operator intentionally keeps multiple versions installed. Without that
-override, discovering different versions is a hard error rather than silently
-running workflow resources from a stale copy. We use `cd && pwd -P` instead of
+operator intentionally keeps multiple versions installed. Without it, the first
+match wins and different versions produce a warning: pass that on to the user. We use `cd && pwd -P` instead of
 `realpath` because it is portable across distros without coreutils.
 
 The resolved path is written as a single bare path to
@@ -137,12 +136,7 @@ Do NOT `source` or `.` the file — it is data, not shell code. Reading
 it with `cat` cannot trigger code execution if the file is later
 tampered with.
 
-**Substituting `$SKILL_DIR` into sub-agent prompts.** When invoking the active
-harness's sub-agent primitive with a prompt rendered from
-`templates/subagent-prompt.md`, substitute `{{skill_dir}}` with the *literal
-absolute path* you just resolved (not the string `$SKILL_DIR`). The
-sub-agent's prompt should contain the actual path so its own Bash invocations
-work without re-discovery.
+**Agent prompts** already hold the absolute path: `plan-agents.py` writes it in.
 
 After this command succeeds, you may proceed to the rest of this file.
 
@@ -158,8 +152,8 @@ The user may pass arguments after `/security-audit`:
 | `/security-audit mode: update` | Review what changed since the last audit, and recheck its open findings there. `mode: delta` is the old name for this. |
 | `/security-audit mode: diff base: origin/main` | Review one branch or pull request. Changes no baseline. |
 | `/security-audit mode: fix-check base: origin/main` | Did this branch really fix the known findings it touches? |
-| `/security-audit scope: "services/api"` | Full audit of one path. |
-| `/security-audit categories: "crypto,mitm,secret_sprawl"` | Only the named categories. |
+| `/security-audit scope: "services/api"` | Full audit of one path. Saves no baseline. |
+| `/security-audit categories: "crypto,mitm,secret_sprawl"` | Only the named categories. Saves no baseline. |
 | `/security-audit asvs: yes` | Also fill in the OWASP ASVS Level 2 checklist. |
 | `/security-audit mode: report` | Write the report again from the existing artifacts. |
 | `/security-audit top_n: 12` | How many areas get full depth (default 8). |
@@ -242,7 +236,7 @@ Before any phase runs:
    ```
    .claude-audit/
      current/            # this run's in-progress artifacts
-     baseline.json       # full baseline (delta-mode input)
+     baseline.json       # full baseline (input of the next update)
      ignore.txt          # ignore patterns (generated Phase 0)
      cache/              # cross-phase caches (keystone files, handler hashes)
      history/<ts>/       # prior runs archived here on new-run rotation
@@ -294,7 +288,7 @@ echo "phase-NN: artifact + marker present" || \
 Treat any failure of this check as a hard stop. **Do not advance to
 phase N+1 without proof on disk that phase N produced what it owes.**
 This is the single most common way previous runs degraded into
-"report-only" output that broke delta mode.
+"report-only" output that broke the next audit.
 
 ## 3.5 Resolve the output directory (preflight, before Phase 0)
 
@@ -351,7 +345,7 @@ step is defence in depth rather than the fix. It is still worth doing: the
 machine artifacts are bulky, churn every run, and nobody reviews them in a PR.
 
 The human report and the pruned baseline stay **tracked** deliberately — a
-committed baseline is what makes `mode: delta` work on a fresh clone with no
+committed baseline is what makes `mode: update` work on a fresh clone with no
 arguments (`lib/output-routing.md`), and both are gated before they are
 written.
 
@@ -458,8 +452,8 @@ artifact; everything else stays on disk.
 
 - **Halt** if no application source code is found. This audit requires a
   codebase to analyze.
-- **Halt** if the current working directory is not a git repository. Baseline
-  and delta mode require git state.
+- **Halt** if the current working directory is not a git repository. The baseline
+  and `update` require git state.
 - **Halt** if `update` is asked for, no baseline exists, and the user does not
   want a full audit instead.
 - **Do not halt** for missing scanners — continue in degraded mode.

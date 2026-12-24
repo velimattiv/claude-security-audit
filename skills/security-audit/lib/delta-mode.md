@@ -38,8 +38,17 @@ dependencies are news.
 | nothing, although it was due | stays open, and a gap |
 | not due, because nothing near it changed | stays open |
 
-**Silence never closes a finding.** Accepted ones stay accepted until their date.
-False positives stay dismissed as long as the flagged line stays the same.
+**Silence never closes a finding.** Accepted ones stay accepted until their date,
+unless the flagged line changed or the flaw got worse. False positives stay
+dismissed as long as the flagged line stays the same.
+
+Work that was due and not finished (a recheck, a shared control, configuration, an
+area) stays due and is planned again next time.
+
+**Decisions** are a log in the baseline, and the last one counts. Yours and a
+teammate's are combined when the committed baseline arrives through git. In a
+`diff`, decisions are read from the commit the branch started from: a pull request
+cannot dismiss its own findings.
 
 ## When a full audit is due
 

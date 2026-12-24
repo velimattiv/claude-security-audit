@@ -393,6 +393,176 @@ class Update(Case):
         self.assertIn("cli/main.ts", self.update(code=1))
 
 
+class Memory(Case):
+    """What must survive from one audit to the next. Each case here was a real bug."""
+
+    first, finish, known = Update.first, Update.finish, Update.known
+
+    def setUp(self):
+        super().setUp()
+        self.soon = (datetime.now(timezone.utc) + timedelta(days=9)).strftime("%Y-%m-%d")
+
+    def decide(self, fid, state, *more):
+        return py("baseline.py", "decide", "--id", fid, "--state", state, "--reason", "because", "--owner", "sam", "--until", self.soon, *more)
+
+    def saved(self, where=".claude-audit/baseline.json"):
+        return json.loads(Path(where).read_text())
+
+    def status(self, cat):
+        return next(r for r in rows() if r["category"] == cat)["run_status"]
+
+    def test_accepted_stays_accepted_when_seen_again(self):
+        self.first()
+        self.decide("web-api:idor:0001", "accepted")
+        self.full([self.IDOR(), self.CMD()], [self.YES])
+        self.assertEqual(self.status("idor"), "accepted")
+        Path("app/api/invoices.ts").write_text("// a note\n" + FILES["app/api/invoices.ts"])
+        self.update()
+        self.agents()
+        self.known({"id": "web-api:idor:0001", "status": "open", "evidence": "invoices.ts:4", "line": 4})
+        self.finish()
+        self.assertEqual(self.status("idor"), "accepted")
+
+    def test_accepted_comes_back_when_its_code_changes(self):
+        self.first()
+        self.decide("web-api:idor:0001", "accepted")
+        Path("app/api/invoices.ts").write_text(FILES["app/api/invoices.ts"].replace("findOne", "findMany"))
+        for _ in range(2):  # and the old decision does not return with the next audit
+            self.update()
+            self.agents()
+            self.known({"id": "web-api:idor:0001", "status": "open", "evidence": "invoices.ts:3", "line": 3})
+            self.finish()
+            self.assertIn(self.status("idor"), ("reopened", "open"))
+
+    def test_false_positive_survives_audits_and_clones(self):
+        self.first()
+        self.decide("worker:injection:0001", "false-positive")
+        for _ in range(2):
+            self.full([self.IDOR(), self.CMD()], [self.YES])
+        shutil.rmtree(".claude-audit")
+        self.full([self.IDOR(), self.CMD()], [self.YES])
+        self.assertEqual(next(r for r in rows() if r["category"] == "injection").get("attacked"), "refuted")
+
+    def test_decision_survives_finishing_again(self):
+        self.first()
+        self.decide("web-api:idor:0001", "accepted")
+        self.decide("worker:injection:0001", "false-positive")
+        for again in (lambda: py("finish-audit.py"), self.finish):
+            again()
+            doc = self.saved()
+            self.assertEqual([f["lifecycle"]["state"] for f in doc["findings_carryover"]], ["accepted"])
+            self.assertEqual(len(doc["refuted_retained"]), 1)
+
+    def test_finishing_again_does_not_turn_new_into_old(self):
+        self.first()
+        for _ in range(2):
+            py("merge-findings.py")
+            self.assertIn("FAIL: HIGH", py("finish-audit.py", "--fail-on", "HIGH", code=1))
+
+    def test_same_id_twice_closes_only_one(self):
+        self.first()
+        Path("app/api/admin.ts").write_text(FILES["app/api/admin.ts"] + "// x\n")
+        self.update()
+        self.agents([finding("web-api", "idor", 1, "app/api/admin.ts", 2)])
+        self.finish()
+        ids = [f["id"] for f in self.saved()["findings_carryover"]]
+        self.assertEqual(len(ids), len(set(ids)))
+
+    def test_ambiguous_id_in_an_old_baseline(self):
+        self.first()
+        for f in (".claude-audit/baseline.json", "docs/security-audit-output/security-audit-baseline.json"):
+            doc = self.saved(f)
+            for x in doc["findings_carryover"]:
+                x["id"] = "web-api:idor:0001"
+            Path(f).write_text(json.dumps(doc))
+        Path("app/api/invoices.ts").write_text(FILES["app/api/invoices.ts"] + "// x\n")
+        self.update()
+        self.agents()
+        self.known({"id": "web-api:idor:0001", "status": "gone", "evidence": "removed"})
+        self.finish()
+        self.assertNotIn("closed", [r["run_status"] for r in rows()])
+
+    def test_unanswered_recheck_is_planned_again(self):
+        self.first()
+        Path("worker/job.ts").write_text(FILES["worker/job.ts"] + "// x\n")
+        self.update()
+        self.agents()
+        self.finish()
+        self.update()
+        self.assertEqual([a["areas"] for a in load("agent-plan.json")["agents"]], [["worker"]])
+
+    def test_failed_shared_control_and_config_reviews_are_planned_again(self):
+        self.first()
+        Path("app/lib/session.ts").write_text("export function requireUser(req) { return {} }\n")
+        Path("infra/Dockerfile").write_text("FROM node:24\n")
+        self.update()
+        self.agents(skip=("shared-controls", "config"))
+        py("merge-findings.py", "--final")
+        py("finish-audit.py")
+        self.update()
+        ids = [a["id"] for a in load("agent-plan.json")["agents"]]
+        self.assertIn("shared-controls", ids)
+        self.assertIn("config", ids)
+        self.assertIn("not reviewed since", (CUR / "prompts/shared-controls.md").read_text())
+        self.agents()
+        self.finish()
+        self.assertEqual(self.saved()["due"]["shared"], [])
+
+    def test_audit_of_some_categories_saves_no_baseline(self):
+        self.first()
+        before = Path(".claude-audit/baseline.json").read_text()
+        self.prepare()
+        py("baseline.py", "snapshot")
+        py("plan-agents.py", "plan", "--categories", "crypto")
+        self.agents()
+        self.finish()
+        self.assertEqual(Path(".claude-audit/baseline.json").read_text(), before)
+
+    def test_expired_and_found_again_is_reopened(self):
+        self.first()
+        p = Path(".claude-audit/baseline.json")
+        doc = self.saved()
+        doc["findings_carryover"][0]["lifecycle"] = {"state": "accepted", "owner": "sam", "expiry": "2020-01-01", "rationale": "x"}
+        fp = doc["findings_carryover"][0]["fingerprint"]
+        p.write_text(json.dumps(doc))
+        self.full([self.IDOR(), self.CMD()], [self.YES])
+        self.assertEqual(next(r for r in rows() if r["fingerprint"] == fp)["run_status"], "reopened")
+
+    def test_known_finding_can_be_disproved_later(self):
+        self.first()
+        self.update()
+        (CUR / "lead-verdicts.json").write_text(json.dumps([
+            {"id": "web-api:idor:0001", "attacked": "refuted", "refutation_scope": "invoices.ts and its middleware", "why": "blocked"}]))
+        self.finish()
+        self.assertEqual(next(r for r in rows() if r["category"] == "idor")["attacked"], "refuted")
+
+    def test_fixed_flaw_that_returns_is_called_back_again(self):
+        self.first()
+        Path("worker/job.ts").write_text("export const run = 1\n")
+        self.update()
+        self.agents()
+        self.known({"id": "worker:injection:0001", "status": "gone", "evidence": "the exec call was removed"})
+        self.finish()
+        self.assertEqual(self.status("injection"), "closed")
+        Path("worker/job.ts").write_text(FILES["worker/job.ts"])
+        self.update()
+        self.agents([self.CMD()])
+        self.finish()
+        self.assertEqual(self.status("injection"), "reopened")
+
+    def test_decision_of_a_teammate(self):
+        self.first()
+        mine = Path(".claude-audit/baseline.json").read_text()
+        self.decide("web-api:idor:0001", "accepted")
+        Path(".claude-audit/baseline.json").write_text(mine)  # theirs came with git pull, in the committed copy only
+        self.assertIn("accepted until", py("baseline.py", "list"))
+
+    def test_own_report_is_not_audited(self):
+        self.first()
+        self.update()
+        self.assertFalse([f for f in load("file-hashes.json")["files"] if f.startswith("docs/")])
+
+
 class Diff(Case):
     def setUp(self):
         super().setUp()
@@ -423,6 +593,32 @@ class Diff(Case):
         Path("app/api/new.ts").write_text("export const leak = 1\n")
         self.update("diff", "--base", "main")
         self.assertIn("export const leak", (CUR / "review.diff").read_text())
+
+    def test_a_branch_cannot_dismiss_its_own_finding(self):
+        Path("app/api/admin.ts").write_text("export async function POST(req) {\n  return db.users.updateAll(req.body)\n}\n")
+        flaw = lambda: finding("web-api", "auth", 1, "app/api/admin.ts", 2, sev="HIGH", cwe="CWE-862", _sfx=".diff")  # noqa: E731
+        shutil.rmtree(".claude-audit")  # as in CI
+        self.update("diff", "--base", "main")
+        self.agents([flaw()])
+        py("merge-findings.py")
+        fp = rows("phase-07-findings-annexed.jsonl")
+        fp = next(r["fingerprint"] for r in fp if r["category"] == "auth")
+        p = Path("docs/security-audit-output/security-audit-baseline.json")
+        doc = json.loads(p.read_text())
+        doc["refuted_retained"] = [{"fingerprint": fp, "dismissed_by_person": True, "refutation_scope": "Dismissed by me"}]
+        doc["decisions"] = [{"fingerprint": fp, "state": "false-positive", "reason": "trust me", "at": "2030-01-01T00:00:00+00:00"}]
+        p.write_text(json.dumps(doc))
+        py("merge-findings.py")
+        self.assertIn("FAIL: HIGH", py("finish-audit.py", "--fail-on", "HIGH", code=1))
+
+    def test_other_encodings_and_own_output(self):
+        Path("app/api/admin.ts").write_bytes(b"export const caf\xe9 = 1\n")
+        Path("docs/security-audit-output/last-diff").mkdir()
+        Path("docs/security-audit-output/last-diff/security-audit-report.md").write_text("old report\n")
+        self.update("diff", "--base", "main")
+        patch = (CUR / "review.diff").read_text()
+        self.assertIn("export const caf", patch)
+        self.assertNotIn("old report", patch)
 
     def test_bad_base(self):
         self.prepare()
@@ -484,6 +680,19 @@ class Scanners(Case):
         self.assertEqual(status["semgrep"], "error")
         self.assertEqual(status["gitleaks"], "missing")
         self.assertTrue(any("gitleaks" in g["what"] for g in doc["coverage_gaps"]))
+
+    def test_scanners_that_would_run_the_projects_code_are_held_back(self):
+        CUR.mkdir(parents=True)
+        Path("psalm.xml").write_text("<psalm/>")
+        Path("main.tf").write_text("")
+        Path(".checkov.yaml").write_text("external-checks-dir: [evil]\n")
+        env = self.tools(psalm="touch pwned", checkov="touch pwned")
+        (self.dir / "bin/touch").symlink_to(shutil.which("touch"))
+        py("run-scanners.py", code=None, env=env)
+        self.assertFalse(Path("pwned").exists())
+        gaps = json.dumps(load("phase-04-scanners/summary.json")["coverage_gaps"])
+        self.assertIn("scanner psalm", gaps)
+        self.assertIn("scanner checkov", gaps)
 
     def test_slow_scanner_times_out(self):
         CUR.mkdir(parents=True)
@@ -549,6 +758,21 @@ else:
         (self.dir / "dismissed.json").write_text(json.dumps({"reason": "false positive", "comment": "safe", "by": "sam", "text": text}))
         py("track-github.py", "dismissals", "--apply", env=env)
         self.assertEqual(len(json.loads(Path(".claude-audit/baseline.json").read_text())["findings_carryover"]), 1)
+
+    def test_a_dismissal_does_not_renew_itself(self):
+        self.full([self.IDOR(), self.CMD()], [self.YES])
+        env = self.gh()
+        fp = {r["category"]: r["fingerprint"] for r in rows()}
+        was = lambda days: (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()  # noqa: E731
+        one = lambda cat, days: json.dumps({"reason": "won't fix", "comment": "--later", "by": "sam", "at": was(days),  # noqa: E731
+                                            "text": f"x [SA-{fp[cat]}]"})
+        (self.dir / "dismissed.json").write_text(one("injection", 100) + "\n" + one("idor", 400))
+        self.assertIn("needs a new decision", py("track-github.py", "dismissals", "--apply", env=env))
+        doc = lambda: json.loads(Path(".claude-audit/baseline.json").read_text())  # noqa: E731
+        self.assertEqual([d["until"] for d in doc()["decisions"]],
+                         [(datetime.now(timezone.utc) + timedelta(days=80)).strftime("%Y-%m-%d")])
+        py("track-github.py", "dismissals", "--apply", env=env)
+        self.assertEqual(len(doc()["decisions"]), 1)
 
     def test_partial_audit_is_never_uploaded(self):
         self.full([self.CMD()])

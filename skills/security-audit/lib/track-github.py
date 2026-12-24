@@ -26,7 +26,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from audit_common import CUR, LIB, die, git, read_json  # noqa: E402
+from audit_common import CUR, LIB, die, git, load_sibling, parse_time, read_json  # noqa: E402
 
 TOOL = "security-audit-skill"
 
@@ -46,7 +46,7 @@ def repo():
 
 def load():
     plan = read_json(CUR / "agent-plan.json", {}) or {}
-    if plan.get("mode") in ("diff", "fix-check") or plan.get("scope"):
+    if plan.get("mode") in ("diff", "fix-check") or plan.get("scope") or plan.get("only_categories"):
         die("only a full or update audit can be uploaded: a partial list would close every other alert", 1)
     if not (CUR / "phase-07.done").exists():
         die("finish-audit.py has not finished", 1)
@@ -98,19 +98,28 @@ def upload(info, doc):
 
 def dismissals(info, apply):
     r = gh("api", "--paginate", f"repos/{info['nameWithOwner']}/code-scanning/alerts?state=dismissed&per_page=100&tool_name={TOOL}",
-           "--jq", ".[] | {reason: .dismissed_reason, comment: .dismissed_comment, by: .dismissed_by.login, "
+           "--jq", ".[] | {reason: .dismissed_reason, comment: .dismissed_comment, at: .dismissed_at, by: .dismissed_by.login, "
                    "text: .most_recent_instance.message.text}")
-    until = (datetime.now(timezone.utc) + timedelta(days=180)).strftime("%Y-%m-%d")
+    log = load_sibling("baseline.py").load()["decisions"]
+    decided = {x["fingerprint"]: parse_time(x["at"]) for x in log}
+    today = datetime.now(timezone.utc)
     for line in filter(None, r.stdout.splitlines()):
         d = json.loads(line)
         m = re.search(r"\[SA-([a-f0-9]{12})\]", d.get("text") or "")
         if not m:
             continue
+        at = parse_time(d.get("at")) or today
+        if m[1] in decided and decided[m[1]] >= at:
+            continue  # recorded before, or decided again here since
+        until = at + timedelta(days=180)
         state = "false-positive" if d["reason"] == "false positive" else "accepted"
         cmd = ["decide", "--id", m[1], "--state", state, "--owner", d.get("by") or "unknown",
-               "--reason", d.get("comment") or f"dismissed on GitHub: {d['reason']}"]
+               "--reason=" + (d.get("comment") or f"dismissed on GitHub: {d['reason']}")]
         if state == "accepted":
-            cmd += ["--until", until]
+            if until <= today:
+                print(f"{m[1]}: dismissed {at:%Y-%m-%d}, over 180 days ago; it needs a new decision")
+                continue
+            cmd += ["--until", f"{until:%Y-%m-%d}"]
         if apply:
             x = subprocess.run([sys.executable, str(LIB / "baseline.py"), *cmd], capture_output=True, text=True)
             print((x.stdout + x.stderr).strip())

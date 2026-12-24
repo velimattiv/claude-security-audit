@@ -14,16 +14,19 @@ rebases. It writes changes.json and known-findings.json; for a diff also
 review.diff.
 """
 import argparse
+import json
+import os
 import re
 import subprocess
 import sys
+import uuid
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from audit_common import (AUDIT, CUR, LIB, RANK, Partitions, die, file_hash, git, load_sibling,  # noqa: E402
-                          norm_path, now, output_dir, parse_time, read_json, read_jsonl, repo_files, risk_score,
+                          norm_path, now, output_dir, own_output, parse_time, read_json, read_jsonl, repo_files, risk_score,
                           severity, version, write_json)
 
 FULL = AUDIT / "baseline.json"
@@ -39,21 +42,85 @@ def pruned_path():
     return Path(output_dir()) / "security-audit-baseline.json"
 
 
-def load(required=True):
-    """The full local baseline, or the committed one on a fresh clone. Newest wins."""
-    docs = [read_json(p) for p in (FULL, pruned_path(), Path("docs/security-audit-baseline.json")) if p.exists()]
+def decision_log(docs):
+    """Every decision, oldest first. The two copies can hold different ones: a
+    teammate's arrives through git, yours may only be local."""
+    seen = {json.dumps(d, sort_keys=True): d for doc in docs for d in doc.get("decisions") or []}
+    return sorted(seen.values(), key=lambda d: parse_time(d["at"]) or datetime.min.replace(tzinfo=timezone.utc))
+
+
+def with_decisions(doc, log):
+    """Apply the last decision on each finding. The log is the record; the rest follows from it."""
+    last = {d["fingerprint"]: d for d in log}
+    keep, out = [], list(doc.get("refuted_retained") or [])
+    for f in doc.get("findings_carryover") or []:
+        d = last.get(f.get("fingerprint"))
+        if d and d["state"] == "false-positive":
+            f = {**f, "attacked": "refuted", "dismissed_by_person": True, "refutation_scope": dismissal(d)}
+            out = [x for x in out if x.get("fingerprint") != f["fingerprint"]] + [f]
+            continue
+        if d and d["state"] == "open":
+            f.pop("lifecycle", None)
+        elif d:
+            f["lifecycle"] = lifecycle(d)
+        keep.append(f)
+    return {**doc, "findings_carryover": keep, "refuted_retained": out, "decisions": log}
+
+
+def dismissal(d):
+    return f"Dismissed by {d.get('owner') or 'the maintainer'}: {d['reason']}"[:400]
+
+
+def lifecycle(d):
+    return {"state": "accepted", "kind": d["state"], "owner": d.get("owner"), "expiry": d.get("until"), "rationale": d["reason"][:400]}
+
+
+def load(required=True, ref=None):
+    """The full local baseline, or the committed one on a fresh clone. Newest wins.
+
+    With `ref`, the committed copy is read from that commit: a pull request must
+    not be able to dismiss its own findings.
+    """
+    paths = (pruned_path(), Path("docs/security-audit-baseline.json"))
+    if ref:
+        docs = [read_json(FULL)] if FULL.exists() and not git("ls-files", "--", str(FULL)) else []
+        for p in paths:
+            text = git("show", f"{ref}:{os.path.normpath(p)}")
+            if text:
+                try:
+                    docs.append(json.loads(text))
+                except ValueError:
+                    die(f"{p} at {ref[:12]} is not valid JSON")
+    else:
+        docs = [read_json(p) for p in (FULL, *paths) if p.exists()]
     if not docs:
         if required:
             die("no baseline: run a full audit first", 1)
         return None
     best = max(docs, key=lambda d: parse_time(d.get("created_at")) or datetime.min.replace(tzinfo=timezone.utc))
     # same run in both places: the full copy, listed first, has more detail
-    return next(d for d in docs if d.get("created_at") == best.get("created_at"))
+    doc = next(d for d in docs if d.get("created_at") == best.get("created_at"))
+    return with_decisions(doc, decision_log(docs))
+
+
+def this_run():
+    return (read_json(CUR / "file-hashes.json", {}) or {}).get("run")
+
+
+def previous():
+    """The baseline from before this run, also when this run has already saved one."""
+    ch = read_json(CUR / "changes.json", {}) or {}
+    ref = ch.get("baseline_commit") if ch.get("mode") in ("diff", "fix-check") else None
+    doc = load(required=False, ref=ref)
+    if doc and doc.get("run") and doc["run"] == this_run():
+        old = read_json(CUR / "baseline-used.json")
+        return (with_decisions(old, doc["decisions"]) if old else None), doc["decisions"]
+    return doc, (doc or {}).get("decisions") or []
 
 
 def snapshot():
     files = {f: file_hash(f) for f in repo_files()}
-    write_json(CUR / "file-hashes.json", {"at": now(), "git_head": (git("rev-parse", "HEAD") or "").strip(), "files": files})
+    write_json(CUR / "file-hashes.json", {"at": now(), "run": uuid.uuid4().hex, "git_head": (git("rev-parse", "HEAD") or "").strip(), "files": files})
     print(f"{len(files)} files recorded")
 
 
@@ -81,7 +148,7 @@ def compare(base):
 
 
 def changes(mode, base_ref):
-    base = load(required=mode == "update")
+    base = load() if mode == "update" else None
     if not (CUR / "file-hashes.json").exists():
         snapshot()
     full_needed, doc = [], {"mode": mode, "generated_at": now()}
@@ -97,16 +164,24 @@ def changes(mode, base_ref):
         pairs = list(zip(names[::2], names[1::2]))
         # files not committed yet are part of the change too
         fresh = [f for f in (git("ls-files", "-z", "--others", "--exclude-standard") or "").split("\0")
-                 if f and not f.startswith(".claude-audit/")]
+                 if f]
         delta = ([f for s, f in pairs if s[0] in "MT"], [f for s, f in pairs if s[0] == "A"] + fresh,
                  [f for s, f in pairs if s[0] == "D"])
-        patch = git("diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--unified=10", mb, "--") or ""
+        delta = tuple([f for f in x if not own_output(f)] for x in delta)
+        named = [f for x in delta for f in x if f not in fresh]
+        patch = git("diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--unified=10", mb, "--",
+                    *[f":(literal){f}" for f in named]) if named else ""
+        if patch is None:
+            die("git could not produce the diff")
         for f in fresh:
+            if own_output(f):
+                continue
             r = subprocess.run(["git", "diff", "--no-index", "--no-ext-diff", "--no-textconv", "--", "/dev/null", f],
-                               capture_output=True, text=True, errors="replace")
+                               capture_output=True, text=True, encoding="utf-8", errors="replace")
             patch += r.stdout
         (CUR / "review.diff").write_text(patch, encoding="utf-8")
         doc["baseline_commit"] = mb
+        base = load(required=False, ref=mb)
     else:
         delta, why = compare(base)
         if why:
@@ -141,9 +216,12 @@ def changes(mode, base_ref):
     touched = set(changed) | set(added) | set(removed)
     shared = [{"path": f, "used_by": keys[f].get("partitions") or [], "removed": f in set(removed)}
               for f in sorted(touched) if f in keys and f.endswith(ext)]
+    due = (base or {}).get("due") or {} if mode == "update" else {}
+    have = {s["path"] for s in shared}
+    shared += [{**s, "removed": False} for s in due.get("shared") or [] if s["path"] not in have and Path(s["path"]).exists()]
     areas = {P.of(f)["id"] for f in touched if P.of(f)}
 
-    known = []
+    known, twice = [], shared_ids(base)
     for f in (base or {}).get("findings_carryover") or []:
         if f.get("evidence_class") in ("heuristic_inventory", "governance") or f.get("category") == "methodology":
             continue
@@ -153,14 +231,14 @@ def changes(mode, base_ref):
         was_accepted = (f.get("lifecycle") or {}).get("state") == "accepted"
         row = {k: f[k] for k in ("id", "fingerprint", "title", "description", "severity", "category", "cwe", "file", "line",
                                  "suggested_fix", "sibling_sites", "verification_probe") if f.get(k) is not None}
-        row.setdefault("id", f["fingerprint"])
+        row["id"] = known_id(f, twice)
         row["partition"] = moved["id"] if moved else f.get("partition")
         row["decision"] = (f.get("lifecycle") or {}) if accepted else None
         if mode == "fix-check":
             row["recheck"] = not accepted and bool(places & touched)
         else:
             row["recheck"] = bool(places & touched) or (was_accepted and not accepted) or (
-                mode == "update" and not accepted and row["partition"] in areas)
+                mode == "update" and not accepted and row["partition"] in areas) or f["fingerprint"] in (due.get("known") or [])
         known.append(row)
     for f in (base or {}).get("refuted_retained") or []:
         place = P.of(f.get("file"))
@@ -169,7 +247,7 @@ def changes(mode, base_ref):
                           "partition": place["id"], "category": f.get("category"), "status": "disproved earlier",
                           "why": f.get("refutation_scope"), "recheck": False})
     doc.update(changed=changed, added=added, removed=removed, areas=sorted(areas), without_area=homeless, shared_controls=shared,
-               config_changed=[f for f in sorted(touched) if CONFIG_RX.search(f)],
+               config_changed=[f for f in sorted(touched) if CONFIG_RX.search(f)], config_due=bool(due.get("config")),
                not_reviewed_last_time=[a for a in (base or {}).get("not_reviewed") or [] if a in P.ids()] if mode == "update" else [],
                full_audit_needed=full_needed)
     write_json(CUR / "changes.json", doc)
@@ -185,19 +263,29 @@ def changes(mode, base_ref):
     return 1 if homeless or full_needed else 0
 
 
+def shared_ids(base):
+    """Ids that name more than one finding, and so cannot name either."""
+    n = Counter(f.get("id") for f in (base or {}).get("findings_carryover") or [])
+    return {i for i, c in n.items() if c > 1}
+
+
+def known_id(f, twice):
+    return f["fingerprint"] if not f.get("id") or f["id"] in twice else f["id"]
+
+
 def known_for_full():
     """Before a full audit with a baseline: every open finding is rechecked."""
     base = load(required=False)
     if not base:
         return
     P = Partitions()
-    out = []
+    out, twice = [], shared_ids(base)
     for f in base.get("findings_carryover") or []:
         if f.get("evidence_class") in ("heuristic_inventory", "governance") or f.get("category") == "methodology":
             continue
         area = P.of(f.get("file"))
         row = {k: f[k] for k in ("id", "fingerprint", "title", "description", "severity", "category", "cwe", "file", "line") if k in f}
-        row.setdefault("id", f["fingerprint"])
+        row["id"] = known_id(f, twice)
         out.append({**row, "partition": area["id"] if area else f.get("partition"), "recheck": True,
                     "decision": f.get("lifecycle") if is_accepted(f) else None})
     write_json(CUR / "known-findings.json", {"findings": out})
@@ -213,16 +301,18 @@ def save(doc):
     # A person's "false positive" must survive a fresh clone, or it comes back.
     small["refuted_retained"] = [{k: f[k] for k in (*PRUNED, "refutation_scope") if f.get(k) is not None}
                                  for f in doc.get("refuted_retained") or [] if f.get("dismissed_by_person")]
-    write_json(FULL, doc)
-    pending = CUR / "security-audit-baseline.json"
+    # checked before either replaces the last good copy
+    full, pending = CUR / "baseline-full.json", CUR / "security-audit-baseline.json"
+    write_json(full, doc)
     write_json(pending, small)
     r = subprocess.run([sys.executable, str(LIB / "verify-deliverable.py"), "--redact", "--json-report",
-                        str(CUR / "baseline-gate.json"), str(FULL), str(pending)], capture_output=True, text=True)
+                        str(CUR / "baseline-gate.json"), str(full), str(pending)], capture_output=True, text=True)
     if r.returncode not in (0, 3):
         die(f"the credential check on the baseline could not run: {r.stderr[-300:]}", 1)
     if r.returncode == 3:
         print("WARNING: a credential was removed from the baseline. The audit wrote it; see baseline-gate.json")
     pruned_path().parent.mkdir(parents=True, exist_ok=True)
+    os.replace(full, FULL)
     write_json(pruned_path(), read_json(pending))
 
 
@@ -239,13 +329,17 @@ def write():
     plan = read_json(CUR / "agent-plan.json", {"mode": "full"})
     if plan["mode"] in ("diff", "fix-check"):
         die("a diff or fix check does not replace the baseline", 1)
-    if plan.get("scope"):
-        die("a scoped audit does not replace the baseline", 1)
+    if plan.get("scope") or plan.get("only_categories"):
+        die("an audit of one path or some categories does not replace the baseline", 1)
     snap = read_json(CUR / "file-hashes.json", required=True)
     old = load(required=False) or {}
     prev = {f.get("fingerprint"): f for f in old.get("findings_carryover") or []}
     prof = read_json(CUR / "phase-00-profile.json", {}) or {}
     rows, _ = read_jsonl(CUR / "phase-07-findings-computed.jsonl")
+    gaps = read_json(CUR / "coverage-gaps.json", {"gaps": []})
+    log = list(old.get("decisions") or [])
+    late = {d["fingerprint"]: d for d in log if d["at"] > str(gaps.get("at") or "")}  # decided since the findings were joined
+    last = {d["fingerprint"]: d["state"] for d in log}
     carry, disputed, closed = [], [], []
     for r in rows:
         if r.get("annexed_to") or r.get("evidence_class") == "heuristic_inventory" or r.get("skill_self_leak"):
@@ -254,6 +348,15 @@ def write():
         f["severity"] = severity(r)
         p = prev.get(r.get("fingerprint")) or {}
         f["first_seen_at"] = p.get("first_seen_at") or r.get("first_seen_at") or (old.get("created_at") if p else None) or now()
+        d = late.get(f["fingerprint"])
+        if d and d["state"] == "false-positive":
+            f.update(attacked="refuted", dismissed_by_person=True, refutation_scope=dismissal(d))
+        elif d and d["state"] != "open":
+            f["lifecycle"] = lifecycle(d)
+        elif last.get(f["fingerprint"], "open") != "open" and r.get("run_status") in ("reopened", "closed"):
+            # without this the old decision would come back with the next audit
+            log.append({"fingerprint": f["fingerprint"], "state": "open", "reason": r["run_status"], "at": exact_now()})
+        r = f
         if r.get("run_status") == "closed":
             closed.append(f)
         elif r.get("attacked") == "refuted":
@@ -261,7 +364,6 @@ def write():
         elif r.get("evidence_class") != "governance" and r.get("category") != "methodology":
             carry.append(f)
     carry_fps = {f["fingerprint"] for f in carry}
-    gaps = read_json(CUR / "coverage-gaps.json", {"gaps": []})
     missed = set(gaps.get("areas") or [])
     P = Partitions()
     if plan["mode"] == "update":  # areas nobody was due to review keep their earlier debt
@@ -280,7 +382,7 @@ def write():
     doc = {
         "schema_version": 2, "audit_id": prof.get("audit_id") or old.get("audit_id") or created, "skill_version": version(),
         "git_head": snap.get("git_head") or "", "git_branch": (git("rev-parse", "--abbrev-ref", "HEAD") or "").strip(),
-        "created_at": created, "mode": plan["mode"],
+        "created_at": created, "mode": plan["mode"], "run": snap.get("run"), "decisions": log, "due": gaps.get("due") or {},
         "last_full_audit": created if plan["mode"] == "full" and not missed else old.get("last_full_audit") or old.get("created_at") or created,
         "repo_topology": {"kind": (prof.get("topology") or {}).get("kind", "unknown") if isinstance(prof.get("topology"), dict) else "unknown",
                           "partitions": P.ids()},
@@ -289,7 +391,7 @@ def write():
         "findings_carryover": carry,
         "refuted_retained": disputed + [f for f in old.get("refuted_retained") or []
                                         if f.get("fingerprint") not in {d["fingerprint"] for d in disputed} | carry_fps],
-        "closed": [f for f in old.get("closed") or [] if f.get("fingerprint") not in carry_fps] + closed,
+        "closed": [f for f in old.get("closed") or [] if f.get("fingerprint") not in carry_fps | {c["fingerprint"] for c in closed}] + closed,
         "scanner_versions": {s["name"]: s["status"] for s in scanners}, "methodology_coverage": {},
         "ignored": [x.strip() for x in (AUDIT / "ignore.txt").read_text().splitlines() if x.strip() and x[0] != "#"]
         if (AUDIT / "ignore.txt").exists() else [],
@@ -304,6 +406,10 @@ def write():
           + (f" | due again next time: {', '.join(sorted(missed))}" if missed else ""))
 
 
+def exact_now():
+    return datetime.now(timezone.utc).isoformat()
+
+
 def find(doc, key):
     hits = [f for f in doc["findings_carryover"] if key in (f.get("id"), f.get("fingerprint"))]
     if len(hits) != 1:
@@ -314,29 +420,25 @@ def find(doc, key):
 def decide(a):
     doc = load()
     f = find(doc, a.id)
-    if a.state == "false-positive":
-        doc["findings_carryover"].remove(f)
-        f.update(attacked="refuted", dismissed_by_person=True, refutation_scope=f"Dismissed by {a.owner or 'the maintainer'}: {a.reason}"[:400])
-        doc.setdefault("closed", []).append({**f, "run_status": "closed"})
-        doc.setdefault("refuted_retained", []).append(f)
-        doc.setdefault("decisions", []).append({"fingerprint": f["fingerprint"], "state": a.state, "reason": a.reason, "at": now()})
-    else:
+    if a.state != "false-positive":
         until = a.until
         if RANK[severity(f)] >= RANK["HIGH"] and not (a.owner and until):
             die("a HIGH or CRITICAL finding needs --owner and --until", 1)
         if until and (parse_time(until) is None or parse_time(until) <= datetime.now(timezone.utc)):
             die("--until must be a date in the future, as YYYY-MM-DD", 1)
-        f["lifecycle"] = {"state": "accepted", "kind": a.state, "owner": a.owner, "expiry": until, "rationale": a.reason[:400]}
-    save(doc)
+    log = doc["decisions"] + [{"fingerprint": f["fingerprint"], "state": a.state, "reason": a.reason[:400], "owner": a.owner,
+                               "until": a.until if a.state != "false-positive" else None, "at": exact_now()}]
+    save(with_decisions(doc, log))
     print(f"{f.get('id') or f['fingerprint']}: {a.state}" + (f" until {a.until}" if a.until else ""))
 
 
 def show():
     doc = load()
+    twice = shared_ids(doc)
     for f in sorted(doc["findings_carryover"], key=lambda f: -RANK[severity(f)]):
         lc = f.get("lifecycle") or {}
         tag = f"{lc.get('kind') or 'accepted'} until {lc.get('expiry') or 'further notice'}" if is_accepted(f) else "open"
-        print(f"{severity(f):<8} {tag:<30} {f.get('id') or f['fingerprint']}  {f['file']}:{f.get('line')}  {f['title'][:80]}")
+        print(f"{severity(f):<8} {tag:<30} {known_id(f, twice)}  {f['file']}:{f.get('line')}  {f['title'][:80]}")
     print(dict(Counter(severity(f) for f in doc["findings_carryover"] if not is_accepted(f))), "open")
 
 

@@ -118,12 +118,11 @@ that flag becomes the hole.
 
 ## Layer 3 — gitignore hygiene
 
-`workflow.md §3.5b` applies the `<output_dir>/*.sarif` and `*.cyclonedx.json`
-ignore recipe when `<output_dir>` is inside a git work tree and not already
+`workflow.md §3.5b` applies the ignore recipe for `<output_dir>` when `<output_dir>` is inside a git work tree and not already
 ignored.
 
-Defence in depth only. It covers two globs and does nothing for
-`security-audit-report.md`, which stays tracked by design so `mode: delta` works
+Defence in depth only. It covers the machine files and does nothing for
+`security-audit-report.md`, which stays tracked by design so `mode: update` works
 on a fresh clone. Layers 1 and 2 are what make the tracked files safe.
 
 ---
