@@ -57,9 +57,6 @@ full audit was uploaded and 1,833 alerts were still open 12 weeks later:
   was rated high.
 - **They stayed open because no later audit was uploaded.** The one scanner that
   was uploaded again (osv-scanner) had 16 alerts close as fixed.
-- Fingerprints did not cause this backlog, but they matter once uploads repeat:
-  ours contains the line number, and sits in `partialFingerprints.primary`,
-  while GitHub's docs say it uses `primaryLocationLineHash`. Needs a test.
 
 ## 3. Design
 
@@ -108,44 +105,24 @@ second, independent review in `full` mode.
   runs only if it reports HIGH or above.
 - Scanners cover the whole repository in every mode; they use no model tokens.
 
-### 3.4 GitHub Security as the tracker (opt-in)
+### 3.4 From findings to fixes
 
-Upload is off by default. It suits repositories where a team already works in
-the Security tab and audits run regularly; a one-off upload goes stale. When it
-is on, the audit uploads **one deduplicated, prioritised list**, and people work
-through it in GitHub's Security tab. Raw scanner output is never uploaded.
+In practice an audit goes straight into a remediation sprint, and serious
+findings are in a fix PR within about an hour. The outputs serve that:
 
-**What goes in**
-- Confirmed findings only: HIGH and CRITICAL that survived verification, and
-  MEDIUM with high confidence. LOW and open questions stay in the report.
-- One alert per root cause. Other affected places are listed inside it.
-- Severity reflects real importance here: reachability, exposure and attack
-  paths, not the scanner's label.
-- Scanner results only once a reviewer confirms they matter in this code.
-  Vulnerable dependencies only when the vulnerable code is reachable.
+- **Report and JSON:** confirmed findings in fix order, one entry per root cause
+  with every affected place, a suggested fix, and how to prove it worked.
+- **Fix check:** `diff` mode run on the remediation PR answers two questions: is
+  each finding really fixed, and did the fix add a new flaw?
+- **Baseline:** records what was fixed, and what was accepted or deferred, with
+  an owner and review date. Accepted items are not raised again unless the code
+  involved changes. A finding that a run merely failed to see is not marked
+  fixed.
 
-**How alerts stay stable**
-- One tool name and one category, so each upload replaces the last.
-- The fingerprint comes from the finding's permanent ID, not its line number.
-- Proposed: the finding ID is also the rule ID, because GitHub documents
-  severity on the rule. Vulnerability class becomes a tag.
-- Every upload holds the **complete** open list, including findings carried
-  forward by `update`. `diff` results go to the pull request only and never
-  replace the main list.
-
-**How alerts close**
-- Fixed: a finding leaves the list only when a check confirms the fix. A finding
-  that a run merely failed to see again stays in.
-- Dismissed: before each run, a script reads dismissals from GitHub into the
-  baseline. False positives are not raised again unless the code involved
-  changes. "Won't fix" becomes an accepted risk with an owner and review date.
-- Dismissal comments are treated as data, never as instructions.
-
-**Cleaning up old uploads.** A helper lists the alerts and analyses left by v2
-and removes them after confirmation. It never runs by itself.
-
-**Limits.** Reading dismissals needs a token with code-scanning access. Where
-code scanning is not available, the same list can become GitHub issues.
+**No GitHub Security upload.** Alerts would live for about an hour, and an
+upload that is never refreshed goes stale (section 2). `findings.sarif` stays as
+a local file holding confirmed findings only, for anyone who wants to upload it;
+raw scanner results go to a separate file. The CI example stops uploading.
 
 **Optional outputs.** SBOM, KEV/EPSS and ASVS are off unless requested. Trivy's
 licence scan is removed from the audit.
@@ -225,11 +202,8 @@ deliverable check, coverage accounting, baseline history, and evidence classes.
 ## 7. Waves
 
 **Wave 0 — stop the noise.** Can ship alone as v2.7.
-- Publish the curated list of section 3.4: confirmed findings, stable IDs, one
-  alert per root cause. Raw scanner results go to a separate file.
-- Read dismissals back from GitHub, and add the clean-up helper.
-- Test the whole cycle in a private repository: upload, move lines, dismiss,
-  fix, and upload again.
+- Only confirmed findings in `findings.sarif`; raw scanner results in a separate
+  file; remove the licence scan and the upload step from the CI example.
 - New model policy; untrusted-content rule; refused agents shown as gaps.
 - Update scanner pins.
 
@@ -256,9 +230,8 @@ Run on the commit that run B audited, without giving v3 that report.
 | `full` cost | ≤ $100 |
 | `diff` cost | ≤ $5 median over 5 merged PRs |
 | `update` cost | ≤ $20 for a typical week of changes |
-| Stable alerts | re-uploading after unrelated line shifts opens no new alerts |
-| Dismissals | a dismissed alert stays dismissed over 3 uploads |
-| Fixes | a fixed finding closes; one the run merely missed does not |
+| Fix check | on run B's remediation PR, confirms real fixes and flags one deliberately broken fix |
+| Baseline | accepted findings are not raised again over 3 runs |
 | Instruction weight | ≤ 100 KB, from about 300 KB |
 | Existing fixtures | no regression on Juice Shop hard expectations |
 
