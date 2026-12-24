@@ -39,8 +39,9 @@ dependencies are news.
 | not due, because nothing near it changed | stays open |
 
 **Silence never closes a finding.** Accepted ones stay accepted until their date,
-unless the flagged line changed or the flaw got worse. False positives stay
-dismissed as long as the flagged line stays the same.
+unless the flagged line changed. When a reviewer now rates one higher, it stays
+accepted and the report asks for a new decision. False positives stay dismissed as
+long as the flagged line stays the same. All of this follows a renamed file.
 
 Work that was due and not finished (a recheck, a shared control, configuration, an
 area) stays due and is planned again next time.

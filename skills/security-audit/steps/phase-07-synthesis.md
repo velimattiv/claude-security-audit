@@ -12,7 +12,8 @@ Between the two:
 
 1. **Duplicates.** Read `possible-duplicates.json`. Two rows are one finding when
    the same fix closes both. Write `duplicates.json`:
-   `[{"keep": id, "drop": [ids], "why": "..."}]` and merge again. In the best
+   `[{"keep": id, "drop": [ids], "why": "..."}]` and merge again. `keep` can be a
+   finding from the last audit that was filed again under another title. In the best
    measured run half of all raw findings were duplicates.
 2. **Gaps.** Read `coverage-gaps.json`. Everything in it goes into the report.
 3. **`report-summary.md`.** Four to eight plain sentences that open the report:

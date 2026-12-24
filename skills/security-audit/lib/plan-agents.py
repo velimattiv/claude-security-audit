@@ -264,12 +264,16 @@ def plan_update(plan, P, cats, a, profile):
                  "crypto", "collection_scope")] or cats, ".shared", SHARED_TASK, files=[
                      s["path"] + (f" (not reviewed since {s['since'][:12]})" if s.get("since") else "") for s in ch["shared_controls"]])
     elsewhere = known - set(rows) - {None}
-    if ch.get("config_changed") or ch.get("config_due") or elsewhere:
+    due = ch.get("tasks_due") or []
+    if ch.get("config_changed") or "config" in due or elsewhere:
         plan.add("config", "config", "deep", [], [], outputs=["phase-06-config.json"], cost="config",
                  files=ch.get("config_changed"), task=CONFIG_TASK.format(skill=SKILL)
-                 + (" The last audit did not finish this task, so cover all of it, and" if ch.get("config_due") else
+                 + (" The last audit did not finish this task, so cover all of it, and" if "config" in due else
                     " This is an update: cover only what the changed files affect, and") + " the known findings with \"recheck\": true"
                  " that belong to no area.")
+    if "privacy" in due:
+        plan.add("privacy", "config", "deep", [], [], outputs=["phase-06-linddun.jsonl"], cost="privacy",
+                 task=PRIVACY_TASK.format(skill=SKILL))
     if not plan.doc["agents"]:
         print("Nothing that needs a reviewer has changed.")
 

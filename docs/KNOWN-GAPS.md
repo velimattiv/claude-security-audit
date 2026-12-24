@@ -527,8 +527,10 @@ fresh eyes.
 
 ### 38. A dismissal is tied to the text of one line
 
-A false positive stays dismissed while the flagged line keeps its text and file. After
-a rename or an edit it can come back, and needs another look anyway.
+A false positive stays dismissed while the flagged line keeps its text, also when the
+file is renamed. When that line is edited it can come back as a new finding, and needs
+another look anyway. An accepted finding whose line was rewritten can appear twice, as
+the old one and a new one, until the lead joins them in `duplicates.json`.
 
 ### 39. The GitHub upload is tested against a stand-in only
 

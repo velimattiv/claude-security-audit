@@ -26,7 +26,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from audit_common import (AUDIT, CUR, LIB, RANK, Partitions, die, file_hash, git, load_sibling,  # noqa: E402
-                          norm_path, now, output_dir, own_output, parse_time, read_json, read_jsonl, repo_files, risk_score,
+                          norm_path, now, output_dir, own_output, parse_time, file_lines, identity, read_json, read_jsonl, repo_files, risk_score,
                           severity, version, write_json)
 
 FULL = AUDIT / "baseline.json"
@@ -35,7 +35,7 @@ CONFIG_RX = re.compile(r"(^|/)(nginx|caddy|apache|httpd)[^/]*$|\.config\.\w+$|(^
                        r"^\.github/workflows/|\.(tf|bicep|bicepparam)$|(^|/)(k8s|helm|deploy)/", re.I)
 # What a later run needs. The committed copy leaves descriptions out.
 PRUNED = ("id", "fingerprint", "title", "severity", "severity_asserted", "severity_computed", "confidence", "evidence_class",
-          "category", "cwe", "file", "line", "partition", "first_seen_at", "severity_history", "lifecycle", "rule_family")
+          "category", "cwe", "file", "line", "partition", "first_seen_at", "severity_history", "lifecycle", "rule_family", "line_hash", "accepted_hash")
 
 
 def pruned_path():
@@ -63,8 +63,51 @@ def with_decisions(doc, log):
             f.pop("lifecycle", None)
         elif d:
             f["lifecycle"] = lifecycle(d)
+            f["accepted_hash"] = d.get("line_hash")
         keep.append(f)
     return {**doc, "findings_carryover": keep, "refuted_retained": out, "decisions": log}
+
+
+def moved_files(base, commit):
+    """{old path: new path} for files that were renamed since the baseline."""
+    out = git("diff", "-M", "--diff-filter=R", "--name-status", "-z", commit, "--") if commit else None
+    parts = (out or "").split("\0")
+    moved = dict(zip(parts[1::3], parts[2::3]))
+    cur = (read_json(CUR / "file-hashes.json", {}) or {}).get("files") or {}
+    old = base.get("files") or {}
+    fresh = {h: f for f, h in cur.items() if f not in old}
+    moved.update({f: fresh[h] for f, h in old.items() if f not in cur and h in fresh and f not in moved})
+    return {a: b for a, b in moved.items() if a not in cur}
+
+
+def follow(base, commit):
+    """Let findings and decisions move along with a renamed file."""
+    moved = moved_files(base, commit)
+    if not moved:
+        return base
+    new = {}
+    rows = [f for k in ("findings_carryover", "refuted_retained", "closed") for f in base.get(k) or []]
+    for f in rows:
+        old = norm_path(f.get("file"))
+        if old in moved:
+            # the identity holds the path, so derive it again from the same line
+            at = {**f, "file": moved[old]}
+            for text in {"", *file_lines(moved[old])}:
+                n = next((n for n in range(5) if identity(f, text, n) == f.get("fingerprint")), None)
+                if n is not None:
+                    new[f["fingerprint"]] = identity(at, text, n)
+                    break
+            f["file"] = moved[old]
+        for s in f.get("sibling_sites") or []:
+            s["file"] = moved.get(norm_path(s.get("file")), s.get("file"))
+    for f in rows:
+        f["fingerprint"] = new.get(f.get("fingerprint"), f.get("fingerprint"))
+    due = base.get("due") or {}
+    due["known"] = [new.get(x, x) for x in due.get("known") or []]
+    log = base.get("decisions") or []
+    base["decisions"] = log + [{**d, "fingerprint": new[d["fingerprint"]]} for d in log
+                               if d["fingerprint"] in new and not any(x["fingerprint"] == new[d["fingerprint"]] for x in log)]
+    return base
 
 
 def dismissal(d):
@@ -115,6 +158,8 @@ def previous():
     if doc and doc.get("run") and doc["run"] == this_run():
         old = read_json(CUR / "baseline-used.json")
         return (with_decisions(old, doc["decisions"]) if old else None), doc["decisions"]
+    if doc:
+        doc = follow(doc, ref or doc.get("git_head"))
     return doc, (doc or {}).get("decisions") or []
 
 
@@ -193,6 +238,8 @@ def changes(mode, base_ref):
         if last_full and datetime.now(timezone.utc) - last_full > timedelta(days=MAX_AGE_DAYS):
             doc["advice"] = f"the last full audit was {(datetime.now(timezone.utc) - last_full).days} days ago"
         doc["baseline_age_days"] = age.days
+    if base:
+        base = follow(base, doc["baseline_commit"])
     changed, added, removed = ([norm_path(f) for f in x] for x in delta)
 
     if not (CUR / "partitions.json").exists():
@@ -218,7 +265,7 @@ def changes(mode, base_ref):
               for f in sorted(touched) if f in keys and f.endswith(ext)]
     due = (base or {}).get("due") or {} if mode == "update" else {}
     have = {s["path"] for s in shared}
-    shared += [{**s, "removed": False} for s in due.get("shared") or [] if s["path"] not in have and Path(s["path"]).exists()]
+    shared += [{**s, "removed": not Path(s["path"]).exists()} for s in due.get("shared") or [] if s["path"] not in have]
     areas = {P.of(f)["id"] for f in touched if P.of(f)}
 
     known, twice = [], shared_ids(base)
@@ -247,7 +294,7 @@ def changes(mode, base_ref):
                           "partition": place["id"], "category": f.get("category"), "status": "disproved earlier",
                           "why": f.get("refutation_scope"), "recheck": False})
     doc.update(changed=changed, added=added, removed=removed, areas=sorted(areas), without_area=homeless, shared_controls=shared,
-               config_changed=[f for f in sorted(touched) if CONFIG_RX.search(f)], config_due=bool(due.get("config")),
+               config_changed=[f for f in sorted(touched) if CONFIG_RX.search(f)], tasks_due=due.get("tasks") or [],
                not_reviewed_last_time=[a for a in (base or {}).get("not_reviewed") or [] if a in P.ids()] if mode == "update" else [],
                full_audit_needed=full_needed)
     write_json(CUR / "changes.json", doc)
@@ -278,6 +325,7 @@ def known_for_full():
     base = load(required=False)
     if not base:
         return
+    base = follow(base, base.get("git_head"))
     P = Partitions()
     out, twice = [], shared_ids(base)
     for f in base.get("findings_carryover") or []:
@@ -296,6 +344,9 @@ def save(doc):
     """Write both copies, through the credential gate."""
     small = {k: v for k, v in doc.items() if k not in ("refuted_retained", "closed", "config")}
     small["config"] = {}
+    # enough to say "back again" on another clone
+    small["closed"] = [{k: f[k] for k in ("fingerprint", "id", "file", "cwe", "category", "title", "first_seen_at") if f.get(k)}
+                       for f in doc.get("closed") or []]
     small["findings_carryover"] = [{k: f[k] for k in PRUNED if f.get(k) is not None} for f in doc["findings_carryover"]]
     small["surface"] = [{k: s.get(k) for k in ("id", "registration_file", "handler_file", "handler_hash")} for s in doc["surface"]]
     # A person's "false positive" must survive a fresh clone, or it comes back.
@@ -333,6 +384,8 @@ def write():
         die("an audit of one path or some categories does not replace the baseline", 1)
     snap = read_json(CUR / "file-hashes.json", required=True)
     old = load(required=False) or {}
+    if old and old.get("run") != snap.get("run"):
+        old = follow(old, old.get("git_head"))
     prev = {f.get("fingerprint"): f for f in old.get("findings_carryover") or []}
     prof = read_json(CUR / "phase-00-profile.json", {}) or {}
     rows, _ = read_jsonl(CUR / "phase-07-findings-computed.jsonl")
@@ -427,6 +480,7 @@ def decide(a):
         if until and (parse_time(until) is None or parse_time(until) <= datetime.now(timezone.utc)):
             die("--until must be a date in the future, as YYYY-MM-DD", 1)
     log = doc["decisions"] + [{"fingerprint": f["fingerprint"], "state": a.state, "reason": a.reason[:400], "owner": a.owner,
+                               "line_hash": f.get("line_hash"),
                                "until": a.until if a.state != "false-positive" else None, "at": exact_now()}]
     save(with_decisions(doc, log))
     print(f"{f.get('id') or f['fingerprint']}: {a.state}" + (f" until {a.until}" if a.until else ""))

@@ -557,6 +557,114 @@ class Memory(Case):
         Path(".claude-audit/baseline.json").write_text(mine)  # theirs came with git pull, in the committed copy only
         self.assertIn("accepted until", py("baseline.py", "list"))
 
+    def test_accepting_again_after_a_change_holds(self):
+        self.first()
+        self.decide("web-api:idor:0001", "accepted")
+        Path("app/api/invoices.ts").write_text(FILES["app/api/invoices.ts"].replace("findOne", "findMany"))
+        self.update()
+        self.agents()
+        self.known({"id": "web-api:idor:0001", "status": "open", "evidence": "invoices.ts:3", "line": 3})
+        self.finish()
+        self.assertEqual(self.status("idor"), "reopened")
+        self.decide("web-api:idor:0001", "accepted")
+        self.finish()  # in the same run
+        self.assertEqual(self.status("idor"), "accepted")
+        self.full([self.IDOR(), self.CMD()], [self.YES])  # and in the next one
+        self.assertEqual(self.status("idor"), "accepted")
+
+    def test_the_accepted_line_elsewhere_does_not_count(self):
+        self.first()
+        self.decide("web-api:idor:0001", "accepted")
+        old = FILES["app/api/invoices.ts"]
+        Path("app/api/invoices.ts").write_text(old.replace("findOne", "findAll") + old.replace("GET", "PUT"))
+        self.update()
+        self.agents()
+        self.known({"id": "web-api:idor:0001", "status": "open", "evidence": "invoices.ts:3", "line": 3})
+        self.finish()
+        self.assertEqual(self.status("idor"), "reopened")
+
+    def test_a_higher_rating_asks_but_does_not_overrule(self):
+        self.first()
+        self.decide("worker:injection:0001", "accepted")
+        self.full([self.IDOR(), self.CMD(severity="HIGH", sibling_pattern="exec", sibling_sites=[],
+                                         verification_probe={"request": "x", "expected": "y"})], [self.YES])
+        self.assertEqual(self.status("injection"), "accepted")
+        self.assertIn("decide again", (CUR / "coverage-gaps.json").read_text())
+
+    def test_ids_stay_the_same_and_unique(self):
+        self.first()
+        ids = lambda: sorted(f["id"] for f in self.saved()["findings_carryover"])  # noqa: E731
+        before = ids()
+        self.full([self.IDOR(), self.CMD()], [self.YES])
+        self.assertEqual(ids(), before)
+        for n, f in enumerate(("admin.ts", "invoices.ts")):  # each update numbers from 1 again
+            with open(f"app/api/{f}", "a") as h:
+                h.write(f"export const extra{n} = {n}\n")
+            line = len(Path(f"app/api/{f}").read_text().splitlines())
+            self.update()
+            self.agents([finding("web-api", "idor", 1, f"app/api/{f}", line, title=f"Another {f}")])
+            self.finish()
+        self.assertEqual(len(ids()), 4)
+        self.assertEqual(len(set(ids())), 4)
+
+    def test_failed_privacy_review_is_planned_again(self):
+        self.prepare()
+        prof = {**load("phase-00-profile.json"), "pii": {"detected": True}}
+        (CUR / "phase-00-profile.json").write_text(json.dumps(prof))
+        py("baseline.py", "snapshot")
+        py("plan-agents.py", "plan")
+        self.agents(skip=("privacy",))
+        py("merge-findings.py", "--final")
+        py("finish-audit.py")
+        self.update()
+        self.assertEqual([a["id"] for a in load("agent-plan.json")["agents"]], ["privacy"])
+
+    def test_deleted_shared_control_stays_due(self):
+        self.first()
+        Path("app/lib/session.ts").unlink()
+        self.update()
+        self.agents(skip=("shared-controls",))
+        py("merge-findings.py", "--final")
+        py("finish-audit.py")
+        self.update()
+        self.assertIn("shared-controls", [a["id"] for a in load("agent-plan.json")["agents"]])
+
+    def test_returning_flaw_is_known_on_a_fresh_clone(self):
+        self.first()
+        Path("worker/job.ts").write_text("export const run = 1\n")
+        self.update()
+        self.agents()
+        self.known({"id": "worker:injection:0001", "status": "gone", "evidence": "the exec call was removed"})
+        self.finish()
+        shutil.rmtree(".claude-audit")
+        Path("worker/job.ts").write_text(FILES["worker/job.ts"])
+        self.full([self.IDOR(), self.CMD()], [self.YES])
+        self.assertEqual(self.status("injection"), "reopened")
+
+    def test_decisions_follow_a_renamed_file(self):
+        self.first()
+        self.decide("web-api:idor:0001", "accepted")
+        self.decide("worker:injection:0001", "false-positive")
+        Path("app/api/invoices.ts").rename("app/api/bills.ts")
+        Path("worker/job.ts").rename("worker/task.ts")
+        self.commit()
+        self.full([{**self.IDOR(), "file": "app/api/bills.ts"}, {**self.CMD(), "file": "worker/task.ts"}], [self.YES])
+        got = {r["category"]: r for r in rows()}
+        self.assertEqual(len(rows()), 2)
+        self.assertEqual((got["idor"]["run_status"], got["idor"]["file"]), ("accepted", "app/api/bills.ts"))
+        self.assertEqual(got["injection"]["attacked"], "refuted")
+        self.full([{**self.IDOR(), "file": "app/api/bills.ts"}, {**self.CMD(), "file": "worker/task.ts"}], [self.YES])
+        self.assertEqual(self.status("idor"), "accepted")
+
+    def test_lead_joins_a_rewritten_finding_with_the_old_one(self):
+        self.first()
+        Path("app/api/invoices.ts").write_text("export async function GET(req) {\n  return db.raw(sql, req.query.id)\n}\n")
+        self.update()
+        self.agents([finding("web-api", "idor", 1, "app/api/invoices.ts", 2, sev="HIGH", title="Anyone reads any bill by number")])
+        (CUR / "duplicates.json").write_text(json.dumps([{"keep": "web-api:idor:0001", "drop": ["web-api:idor:0001-2"], "why": "same"}]))
+        self.finish()
+        self.assertEqual([(r["id"], r["run_status"]) for r in rows() if r["category"] == "idor"], [("web-api:idor:0001", "open")])
+
     def test_own_report_is_not_audited(self):
         self.first()
         self.update()

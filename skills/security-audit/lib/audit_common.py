@@ -183,6 +183,18 @@ def identity(row, text, n=0):
     return hashlib.sha1((base + (f"|{n}" if n else "")).encode()).hexdigest()[:12]
 
 
+def file_lines(path):
+    """The lines of a file, tidied, or none when it cannot be read."""
+    try:
+        return [line_text(x) for x in Path(norm_path(path)).read_text(encoding="utf-8", errors="replace").splitlines()]
+    except OSError:
+        return []
+
+
+def line_hash(text):
+    return hashlib.sha1(text.encode()).hexdigest()[:12] if text else None
+
+
 def fingerprint(row, taken=()):
     """Identity that survives line moves: the flagged line's text, not its number.
 

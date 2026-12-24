@@ -18,11 +18,11 @@ import argparse
 import re
 import subprocess
 import sys
-from collections import Counter, defaultdict
+from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from audit_common import (CUR, LIB, RANK, SEVERITIES, fingerprint, git, identity, line_text, load_sibling,  # noqa: E402
+from audit_common import (CUR, LIB, RANK, SEVERITIES, file_lines, fingerprint, git, identity, line_hash, load_sibling,  # noqa: E402
                           norm_path, now, read_json, read_jsonl, write_json, write_jsonl)
 
 NEEDED = ("id", "severity", "category", "partition", "file", "line", "cwe", "title")
@@ -30,20 +30,27 @@ composer = load_sibling("compose-attack-paths.py")
 baseline = load_sibling("baseline.py")
 
 
-def same_line(f):
-    """Is the flagged line still in the file, word for word?"""
-    try:
-        lines = Path(norm_path(f.get("file"))).read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        return False
-    return any(f.get("fingerprint") == identity(f, text, n) for text in {line_text(x) for x in lines} for n in range(5))
+def same_code(f, line=None):
+    """Is the code that was accepted still there? With a reported line, it must be close to that line."""
+    want, lines = f.get("accepted_hash") or f.get("line_hash"), file_lines(f.get("file"))
+    if want:
+        hits = [n for n, text in enumerate(lines, 1) if line_hash(text) == want]
+    else:  # accepted before line hashes were kept
+        hits = [n for n, text in enumerate(lines, 1) if any(f.get("fingerprint") == identity(f, text, k) for k in range(5))]
+    return any(line is None or abs(n - line) <= 2 for n in hits)
+
+
+def hash_at(row, line=None):
+    lines, n = file_lines(row.get("file")), line or row.get("line") or 0
+    return line_hash(lines[n - 1]) if 0 < n <= len(lines) else None
 
 
 class Merge:
     def __init__(self):
         self.gaps, self.areas, self.repair = [], set(), []
-        self.due = {"known": [], "shared": [], "config": False}  # unfinished work that belongs to no single area
+        self.due = {"known": [], "shared": [], "tasks": []}  # unfinished work that belongs to no single area
         self.base, self.decisions = baseline.previous()
+        self.same = {}
         self.heard = set()  # findings that a verdict of this run was applied to
         self.run = (read_json(CUR / "phase-00-profile.json", {}) or {}).get("audit_id") or now()
         self.head = (git("rev-parse", "HEAD") or "").strip()
@@ -73,7 +80,7 @@ class Merge:
             if a["stage"] == "deep-dive" and self.plan["mode"] in ("diff", "fix-check") and missing:
                 self.areas |= set(a["areas"])
             if missing and a["stage"] == "config":
-                self.due["config"] = True
+                self.due["tasks"].append(a["id"])
             if missing and a["id"] == "shared-controls":
                 ch = read_json(CUR / "changes.json", {}) or {}
                 self.due["shared"] = [{"path": s["path"], "used_by": s["used_by"], "since": s.get("since") or ch.get("baseline_commit")}
@@ -120,7 +127,7 @@ class Merge:
             r.setdefault("owasp_ids", [])
             r.setdefault("sources", [{"kind": "manual"}])
             r.setdefault("description", r["title"])
-            r["run_status"] = "new"
+            r["run_status"], r["line_hash"] = "new", hash_at(r)
         leads = []
         for name in ("phase-06-egress.jsonl", "phase-06-collections.jsonl"):
             if (CUR / name).exists():
@@ -131,11 +138,12 @@ class Merge:
             r.pop("postconditions", None), r.pop("preconditions", None)
             r["file"] = norm_path(r["file"])
         # an agent numbers from 1 again and can hit the id of a known finding
-        ids = Counter({f["id"]: 1 for f in (self.base or {}).get("findings_carryover") or [] if f.get("id")})
+        ids = {f["id"] for f in (self.base or {}).get("findings_carryover") or [] if f.get("id")}
         for r in rows + leads:
-            ids[r["id"]] += 1
-            if ids[r["id"]] > 1:
-                r["id"] = f"{r['id']}-{ids[r['id']]}"
+            name, n = r["id"], 2
+            while r["id"] in ids:
+                r["id"], n = f"{name}-{n}", n + 1
+            ids.add(r["id"])
         return rows, leads
 
     def usable(self, rows, where):
@@ -184,10 +192,14 @@ class Merge:
             out.append(g[0])
         by = {r["id"]: r for r in out}
         alias = {a: r for r in out for a in r.get("aliases") or []}
+        known = {f.get("id") for f in (self.base or {}).get("findings_carryover") or []}
         for d in read_json(CUR / "duplicates.json", []):
             keep = by.get(d["keep"]) or alias.get(d["keep"])
             for x in d["drop"]:
                 drop = by.get(x)
+                if keep is None and drop is not None and d["keep"] in known:
+                    self.same[x] = d["keep"]  # a known finding, found again under another title
+                    continue
                 if keep is None or drop is None or drop is keep:
                     print(f"note: duplicates.json: {d['keep']} / {x} not found or already joined")
                     continue
@@ -268,10 +280,15 @@ class Merge:
         dismissed = {f["fingerprint"]: f for f in base.get("refuted_retained") or [] if f.get("dismissed_by_person") or
                      str(f.get("refutation_scope", "")).startswith("Dismissed by")}
         again, consumed = {}, set()
-        for r in sorted(rows, key=lambda r: r["fingerprint"] not in bidx):
+        for r in sorted(rows, key=lambda r: (r["id"] not in self.same, r["fingerprint"] not in bidx)):
             if r["evidence_class"] == "heuristic_inventory" or r["category"] == "methodology":
                 continue
-            entry, fp, how = composer.match_baseline(r, bidx, drift, consumed)
+            if r["id"] in self.same:
+                entry = next(f for f in base["findings_carryover"] if f.get("id") == self.same[r["id"]])
+                fp = entry["fingerprint"]
+                consumed.add(fp)
+            else:
+                entry, fp, how = composer.match_baseline(r, bidx, drift, consumed)
             if entry is not None and fp not in again and entry.get("evidence_class") not in ("heuristic_inventory", "governance"):
                 again[fp] = r
             elif r["fingerprint"] in dismissed:
@@ -299,15 +316,21 @@ class Merge:
             expired = not accepted and (f.get("lifecycle") or {}).get("state") == "accepted"
             if fp in again:
                 cur = again[fp]
-                same_code = cur["fingerprint"] == fp or same_line(f)
+                unchanged = same_code(f, cur["line"])
+                if f.get("id") and f["id"] not in twice:  # one finding, one id, for as long as it lives
+                    cur["aliases"] = sorted({*(cur.get("aliases") or []), cur["id"]} - {f["id"]})
+                    cur["id"] = f["id"]
                 cur["fingerprint"], cur["run_status"] = fp, "open"
                 cur["first_seen_at"] = f.get("first_seen_at") or base.get("created_at")
                 cur["severity_history"] = (f.get("severity_history") or []) + (cur.get("severity_history") or [])
                 if RANK[cur["severity"]] < RANK[sev] and not any(h["run_id"] == self.run for h in cur["severity_history"]):
                     cur["severity"] = sev  # a lower rating needs a reason, and nobody gave one
-                if accepted and same_code and RANK[cur["severity"]] <= RANK[sev]:
+                if accepted and unchanged:
                     cur["run_status"], cur["lifecycle"] = "accepted", f["lifecycle"]
-                elif accepted or expired:  # the code changed, it got worse, or the date passed
+                    if RANK[cur["severity"]] > RANK[sev]:  # reviewers differ, so this alone does not undo a decision
+                        self.gap(f"accepted finding {f.get('id') or fp}",
+                                 f"accepted as {sev}, but a reviewer now rates it {cur['severity']}: decide again")
+                elif accepted or expired:  # the code changed, or the date passed
                     cur["run_status"] = "reopened"
                 continue
             if proof and not states & {"open", "accepted"}:
@@ -324,16 +347,17 @@ class Merge:
                          ("category", "config"), ("cwe", "CWE-1007"), ("line", 1)):
                 row.setdefault(k, v)
             row.pop("severity_computed", None)
+            row["line_hash"] = f.get("line_hash") or hash_at(f)
             line = next((s.get("line") for s in said if isinstance(s.get("line"), int) and s["line"] > 0), None)
             if line:
-                row["line"] = line
+                row["line"], row["line_hash"] = line, hash_at(f, line)
             seen = next((s.get("evidence") for s in said if s.get("status") == "open"), None)
             if seen:
                 row["notes"] = f"Still open: {seen}"[:400]
             row["run_status"] = "open"
             if accepted:
                 row["run_status"] = "accepted"
-                if "open" in states and fp in recheck and not same_line(f):
+                if "open" in states and fp in recheck and not same_code(f, line):
                     row["run_status"] = "reopened"
                     row["lifecycle"] = {"state": "open"}
             elif expired:  # that is not the fault of the change a diff reviews
