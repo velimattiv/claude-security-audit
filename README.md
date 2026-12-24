@@ -154,7 +154,8 @@ instructions are tested, the quality of its audits is not.
 | Profile the project, split it into areas, list every route and other entry point | the lead session |
 | Run the scanners and clean credentials out of their output | script |
 | Decide which agents read what, and estimate the cost | script |
-| Read all the code twice: with a plain prompt, and function by function | Sonnet agents, high effort |
+| Read all the code with a plain prompt | Sonnet agents, high effort |
+| Read all the code again, function by function | Opus agents |
 | Read across areas for access control, ownership, injection and lists (large projects) | Sonnet agents, high effort |
 | Read the riskiest functions again, and settle what was unclear | Opus agents |
 | Check scanner hits and close gaps | the lead session |

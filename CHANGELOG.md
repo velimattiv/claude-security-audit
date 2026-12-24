@@ -65,7 +65,7 @@ model from start to finish.
 
 - **The review is built around a plain prompt.** On a benchmark application that
   found more than the skill's own dozen agents, for a fraction of the cost. Sonnet
-  now reads everything twice (plainly, and function by function), Opus checks the
+  now reads everything plainly, Opus reads it function by function and checks the
   riskiest functions, the open questions and the serious findings, and specialists
   run on large projects only. Projects up to 12,000 lines skip the inventory phases.
 - **Models and effort are chosen per role** instead of the largest for everything.

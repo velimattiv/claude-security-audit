@@ -53,10 +53,13 @@ twentieth of the price. So that is the core:
 | Agents | Read | Model |
 |---|---|---|
 | `read-<n>` | a chunk of up to 12,000 lines, with a plain prompt (`templates/reader.md`) | Sonnet, high |
-| `sweep-<n>` | the same chunk, function by function (`deepdive/lens-weakness.md`) | Sonnet, high |
+| `sweep-<n>` | the same chunk, function by function (`deepdive/lens-weakness.md`) | Opus, medium |
 | `front<n>-*`, `back<n>-*` | access control, record ownership, injection and lists, across chunks | Sonnet, high |
 | `inspect-<n>` | the riskiest functions, open questions, combinations of findings | Opus, medium |
 | `disprove-<n>` | serious findings, to break them | Opus, medium |
+
+Sonnet did the `sweep` pass twice as a test: it cost as much as Opus and added two
+flaws to the plain reading where Opus added four. One application, so weak evidence.
 
 The specialists run on large projects only. On a small one they added nothing; that
 they help on a large one is an assumption, not a measurement.

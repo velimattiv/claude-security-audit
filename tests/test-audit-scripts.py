@@ -360,8 +360,9 @@ class Plan(Case):
         self.prepare()
         out = py("plan-agents.py", "plan")
         ids = {a["id"]: a for a in load("agent-plan.json")["agents"]}
-        for a in ("read-1", "sweep-1", "front1-idor"):
+        for a in ("read-1", "front1-idor"):
             self.assertEqual((ids[a]["model"], ids[a]["effort"]), ("sonnet", "high"))
+        self.assertEqual((ids["sweep-1"]["model"], ids["sweep-1"]["effort"]), ("opus", "medium"))
         self.assertIn("back1-injection", ids)
         self.assertNotIn("privacy", ids)
         self.assertNotIn("llm", ids["sweep-1"]["categories"])

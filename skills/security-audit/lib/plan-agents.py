@@ -14,7 +14,8 @@ Who reads what, and why (measured on one small and one large project):
               measured comparison nothing else found as much for the money.
   sweep       the same code function by function. A script lists the functions
               and merge-findings.py checks that none was skipped. It finds plain
-              mistakes that the first reader passes over.
+              mistakes that the first reader passes over. By another model on
+              purpose: Sonnet cost as much here and added less.
   specialists access control, record ownership, injection and list scoping, across
               areas. Only for large projects, where a flaw can sit between two
               chunks. On a small one they added nothing.
@@ -43,7 +44,7 @@ SEPARATE = ["auth", "idor", "injection", "collection_scope"]
 # role -> model and effort. Override in .claude-audit/config.json: {"models": {"deep": {"model": "opus"}}}
 MODELS = {
     "reader": {"model": "sonnet", "effort": "high"},     # plain reading, one chunk each
-    "functions": {"model": "sonnet", "effort": "high"},  # the same chunks, function by function
+    "functions": {"model": "opus", "effort": "medium"},  # the same chunks, function by function: more found, same cost
     "deep": {"model": "sonnet", "effort": "high"},       # specialists, configuration, privacy
     "inventory": {"model": "sonnet", "effort": "high"},
     "critical": {"model": "opus", "effort": "medium"},   # risky code, shared controls, risky changes
@@ -52,7 +53,7 @@ MODELS = {
 # Dollars per agent at list price: (small, large). Large is a measured full audit of
 # about 235K lines, small one of 2.5K lines. Between them it grows with the lines the
 # agent is given. Two runs: good for an order of magnitude only.
-COST = {"reader": (0.5, 3.0), "functions": (0.6, 3.0), "critical": (0.7, 2.9), "deep": (0.4, 3.0), "inventory": (0.3, 1.0), "verify": (0.55, 2.2), "gap": (0.35, 1.7),
+COST = {"reader": (0.5, 3.0), "functions": (1.1, 4.0), "critical": (0.7, 2.9), "deep": (0.4, 3.0), "inventory": (0.3, 1.0), "verify": (0.55, 2.2), "gap": (0.35, 1.7),
         "config": (0.45, 2.0), "privacy": (0.45, 1.9)}
 AREA_FULL, REPO_FULL = 40000, 200000  # lines at which the large price is reached
 CHUNK_UNITS = 500  # functions one agent answers for

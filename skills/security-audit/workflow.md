@@ -435,9 +435,10 @@ general-purpose sub-agent primitive:
 If the harness has no writable general-purpose sub-agent, stop and say so. Do
 not write findings for categories no agent reviewed.
 
-- **Keep to the plan's models.** They come from measured comparisons. A mid-size
-  model at high effort reads everything, twice and independently. The top model at
-  medium effort gets what is worth its price: the riskiest functions, what the
+- **Keep to the plan's models.** They come from measured comparisons. Everything
+  is read twice and independently: plainly by a mid-size model at high effort, and
+  function by function by the top model at medium effort. The top model also gets
+  the riskiest functions, what the
   readers were unsure about, and the attempt to disprove serious findings. Do not
   go below that, and do not raise everything to the top model. The user can change
   roles in `.claude-audit/config.json` under `models`.
