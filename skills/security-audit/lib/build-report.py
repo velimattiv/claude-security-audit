@@ -15,7 +15,7 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from audit_common import (CUR, RANK, SEVERITIES, git, now, read_json, read_jsonl, severity,  # noqa: E402
+from audit_common import (is_protected, CUR, RANK, SEVERITIES, git, now, read_json, read_jsonl, severity,  # noqa: E402
                           version, write_json, write_text)
 
 SCORE = {"CRITICAL": "9.0", "HIGH": "7.0", "MEDIUM": "5.0", "LOW": "3.0", "INFO": "0.0"}
@@ -33,6 +33,10 @@ def at(r):
     return f"`{r['file']}:{r['line']}`"
 
 
+def places(r):
+    return ", ".join(dict.fromkeys([at(r), *[f"`{s.get('file')}:{s.get('line')}`" for s in r.get("sibling_sites") or []]]))
+
+
 def sort(rows):
     conf = {"CONFIRMED": 0, "LIKELY": 1, "POSSIBLE": 2}
     return sorted(rows, key=lambda r: (-RANK[severity(r)], conf.get(r.get("confidence"), 3), r["file"], r["line"]))
@@ -46,7 +50,7 @@ def counts(rows):
 def route(rows):
     """Every row lands in exactly one place."""
     out = {k: [] for k in ("annexed", "closed", "disputed", "leads", "accepted", "open_questions", "governance",
-                           "scanner", "judgement")}
+                           "scanner", "protected", "judgement")}
     for r in rows:
         if r.get("annexed_to"):
             k = "annexed"
@@ -62,6 +66,8 @@ def route(rows):
             k = "governance"
         elif r["evidence_class"] == "external_scanner":
             k = "scanner"
+        elif is_protected(r):
+            k = "protected"
         elif r.get("confidence") == "POSSIBLE":
             k = "open_questions"
         else:
@@ -100,7 +106,11 @@ def bands(rows):
     out = []
     for s in SEVERITIES:
         g = [r for r in sort(rows) if severity(r) == s]
-        if g:
+        if g and s in ("LOW", "INFO"):  # one line each; findings.json has the details
+            out += [f"#### {s}\n", "| Finding | Location | Fix |", "|---|---|---|",
+                    *[f"| {'**Back again.** ' if r.get('run_status') == 'reopened' else ''}{cell(r['title'])} (`{r['id']}`) "
+                      f"| {places(r)} | {cell(r.get('suggested_fix'))} |" for r in g], ""]
+        elif g:
             out += [f"#### {s}\n", *[block(r) for r in g]]
     return out
 
@@ -120,13 +130,14 @@ def report(b, plan):
     diff = mode in ("diff", "fix-check")
     if diff:  # a change is judged on what it did, not on what was there before
         live = [r for r in b["judgement"] + b["scanner"] if r.get("run_status") in ("new", "reopened")]
-        old = [r for r in b["judgement"] + b["scanner"] + b["open_questions"] if r.get("run_status") == "open"]
+        old = [r for r in b["judgement"] + b["scanner"] + b["open_questions"] + b["protected"] if r.get("run_status") == "open"]
         rechecked = {k.get("fingerprint") for k in read_json(CUR / "known-findings.json", {"findings": []})["findings"]
                      if k.get("recheck")}
         old = [r for r in old if r["fingerprint"] in rechecked]
     else:
         live, old = b["judgement"] + b["scanner"], []
     questions = [r for r in b["open_questions"] if not diff or r.get("run_status") == "new"]
+    shielded = [r for r in b["protected"] if not diff or r.get("run_status") in ("new", "reopened")]
     n = Counter(r.get("run_status") for r in live)
     W = ["# Security Audit Report\n",
          f"**Project:** {prof.get('project_name') or Path.cwd().name}  ",
@@ -146,7 +157,7 @@ def report(b, plan):
              f"{len(b['closed'])} closed, {len(b['accepted'])} accepted")
     W.append(f"- **How they were found:** {sum(r in b['judgement'] for r in live)} by a reviewer reading the code, "
              f"{sum(r in b['scanner'] for r in live)} by an external scanner")
-    W.append(f"- **Not counted:** {len(questions)} open questions, {len(b['disputed'])} disputed, {len(b['leads'])} unchecked leads")
+    W.append(f"- **Not counted:** {len(shielded)} unsafe but currently protected, {len(questions)} open questions, {len(b['disputed'])} disputed, {len(b['leads'])} unchecked leads")
     W.append(f"- **Not covered:** {len(gaps)} gaps, listed below" if gaps else "- **Not covered:** nothing known")
     if gate.get("escalations"):
         W.append(f"- **Raised because flaws combine into an attack path:** {gate['escalations']}")
@@ -166,6 +177,12 @@ def report(b, plan):
     if failed and not diff:
         W += ["### C. Governance\n", "About this audit's own records, not your code.\n",
               *[f"- **{g['severity']}** {cell(g['title'])}: {cell(g.get('description'))}" for g in failed], ""]
+    if shielded:
+        W += ["## Unsafe, but currently protected\n", "The code is wrong, and one control elsewhere is all that stops an attack today. "
+              "Fix these when you are in the file, and before you change that control.\n",
+              "| If the control fails | Flaw | Location | Protected by |", "|---|---|---|---|"]
+        W += [f"| {severity(r)} | {cell(r['title'])} | {places(r)} | {cell(r['protected_by'])} |" for r in sort(shielded)]
+        W.append("")
     if questions:
         W += ["## Open questions\n", "Each is a finding or nothing, depending on one fact the code does not show.\n",
               "| Would be | Claim | Location | What decides it |", "|---|---|---|---|"]
@@ -236,9 +253,9 @@ def report(b, plan):
 
 def fixlist(b, plan):
     keep = ("id", "fingerprint", "title", "description", "confidence", "category", "cwe", "partition", "file", "line", "run_status",
-            "first_seen_at", "sibling_sites", "suggested_fix", "fix_confidence", "verification_probe", "attacked", "notes")
+            "first_seen_at", "sibling_sites", "protected_by", "suggested_fix", "fix_confidence", "verification_probe", "attacked", "notes")
     rows = [{"severity": severity(r), "decided": r not in b["open_questions"], **{k: r[k] for k in keep if r.get(k) is not None}}
-            for r in sort(b["judgement"] + b["scanner"] + b["open_questions"])]
+            for r in sort(b["judgement"] + b["scanner"] + b["protected"] + b["open_questions"])]
     write_json(CUR / "findings.json", {"generated_at": now(), "mode": plan.get("mode"),
                                        "commit": (git("rev-parse", "HEAD") or "").strip(), "findings": rows})
 
@@ -280,7 +297,7 @@ def main():
     live = report(b, plan)
     fixlist(b, plan)
     n = sarif(b)
-    print(f"report: {len(live)} findings ({counts(live)}), {len(b['open_questions'])} open questions, {len(b['closed'])} closed | "
+    print(f"report: {len(live)} findings ({counts(live)}), {len(b['protected'])} protected, {len(b['open_questions'])} open questions, {len(b['closed'])} closed | "
           f"SARIF: {n} results")
     return 0
 

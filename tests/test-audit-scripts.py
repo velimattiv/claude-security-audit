@@ -117,6 +117,8 @@ class Case(unittest.TestCase):
                 if o.endswith(".jsonl"):
                     p.write_text("")
                     p.with_suffix(".done").write_text("")
+                elif o.startswith("sweep-out"):
+                    p.write_text(json.dumps({f["file"]: {str(n): "ok" for n, _ in f["units"]} for f in load(o.replace("out", "in"))}))
                 elif o == "phase-06-config.json":
                     p.write_text('{"sections": {}, "findings": []}')
                 else:
@@ -154,6 +156,99 @@ class Case(unittest.TestCase):
     IDOR = staticmethod(lambda **kw: finding("web-api", "idor", 1, "app/api/invoices.ts", 3, **{"sev": "HIGH", **kw}))
     CMD = staticmethod(lambda **kw: finding("worker", "injection", 1, "worker/job.ts", **{"line": 2, "cwe": "CWE-78", **kw}))
     YES = {"id": "web-api:idor:0001", "attacked": "confirmed", "why": "no owner check on the path"}
+
+
+class Guarded(Case):
+    """Unsafe code behind a control, and the function-by-function pass."""
+    GUARD = "x-ops token checked in app/lib/session.ts:2"
+
+    def CMDP(self, **kw):
+        return self.CMD(protected_by=self.GUARD, **kw)
+
+    def test_reported_apart_and_not_uploaded(self):
+        out = self.full([self.IDOR(), self.CMDP()], [self.YES])
+        self.assertIn("1 protected", out)
+        report = (CUR / "phase-07-report.md").read_text()
+        self.assertIn("## Unsafe, but currently protected", report)
+        self.assertIn(self.GUARD, report)
+        self.assertEqual([r["properties"]["category"] for r in load("findings.sarif")["runs"][0]["results"]], ["idor"])
+        self.assertEqual({f["category"]: f.get("protected_by") for f in load("findings.json")["findings"]},
+                         {"idor": None, "injection": self.GUARD})
+
+    def test_a_serious_one_stays_a_finding(self):
+        out = self.full([self.CMDP(sev="HIGH")], [{"id": "worker:injection:0001", "attacked": "confirmed", "why": "x"}])
+        self.assertIn("0 protected", out)
+        self.assertEqual(len(load("findings.sarif")["runs"][0]["results"]), 1)
+
+    def test_changing_the_control_reopens_it(self):
+        self.full([self.CMDP()])
+        self.commit()
+        Path("app/lib/session.ts").write_text("export function requireUser(req) {\n  return true\n}\n")
+        self.update()
+        known = {k["id"]: k for k in load("known-findings.json")["findings"]}
+        self.assertTrue(known["worker:injection:0001"]["recheck"])
+        self.agents()
+        self.known({"id": "worker:injection:0001", "status": "open", "evidence": "the token check is gone", "unprotected": True})
+        py("merge-findings.py")
+        out = py("finish-audit.py")
+        self.assertIn("0 protected", out)
+        self.assertEqual([(r["run_status"], r.get("protected_by")) for r in rows()], [("reopened", None)])
+
+    def test_untouched_stays_protected(self):
+        self.full([self.CMDP()])
+        self.full([self.CMDP()])
+        self.assertEqual([(r["run_status"], r["protected_by"]) for r in rows()], [("open", self.GUARD)])
+
+    def test_verdict_can_set_it_apart(self):
+        out = self.full([self.CMD()], [{"id": "worker:injection:0001", "attacked": "partial", "why": "token", "protected_by": self.GUARD}])
+        self.assertIn("1 protected", out)
+
+    def test_two_agents_one_line_apart_are_joined(self):
+        self.full([self.CMD(), {**self.CMD(), "id": "worker:injection:b0001", "line": 3, "_sfx": ".b"}])
+        self.assertEqual(len(rows()), 1)
+        self.assertEqual({rows()[0]["line"], rows()[0]["sibling_sites"][0]["line"]}, {2, 3})
+
+    def test_sweep_lists_functions_and_misses_are_sent_back(self):
+        self.prepare()
+        py("baseline.py", "snapshot")
+        py("plan-agents.py", "plan")
+        files = {f["file"]: f["units"] for n in (1, 2) for f in load(f"sweep-in-{n}.json")}
+        self.assertEqual(files["worker/job.ts"], [[1, "(top of the file)"], [1, "run"]])
+        self.assertNotIn("infra/Dockerfile", files)
+        self.agents()
+        out = load("sweep-out-1.json")
+        first = next(iter(out))
+        out[first] = {}
+        (CUR / "sweep-out-1.json").write_text(json.dumps(out))
+        self.assertIn(first, py("merge-findings.py", code=3))
+        py("merge-findings.py", "--final")
+        self.assertIn("function-by-function", (CUR / "coverage-gaps.json").read_text())
+
+    def test_functions_of_common_languages_are_found(self):
+        code = {"a.py": ("    async def go(self):", "go"), "a.ts": ("export const load = async (x: string): Promise<X> => {", "load"),
+                "b.js": ("app.post('/pay', handler)", "post"), "a.java": ("    public ResponseEntity<Doc> show(Long id) {", "show"),
+                "a.go": ("func (s *Srv) Get(w http.ResponseWriter) {", "Get"), "a.kt": ("    suspend fun send(x: Int) {", "send"),
+                "a.php": ("  public function edit($id)", "edit"), "a.rs": ("pub async fn read(x: u8) {", "read"),
+                "c.ts": ("  async create(@Body() dto: Dto) {", "create")}
+        sys.path.insert(0, str(LIB))
+        from audit_common import load_sibling
+        units = load_sibling("plan-agents.py").units
+        for name, (line, want) in code.items():
+            Path(name).write_text(f"// x\n{line}\n  if (x) {{\n  return y(z)\n")
+            self.assertEqual(units(name)[1:], [[2, want]], name)
+        Path("long.js").write_text("a.b" * 130 + "(" * 200 + "\n" + "x " * 190 + "\n")
+        self.assertEqual(len(units("long.js")), 1)
+
+    def test_estimate_grows_with_the_code(self):
+        self.prepare()
+        py("plan-agents.py", "plan")
+        small = load("agent-plan.json")["estimate"]["usd_high"]
+        doc = load("partitions.json")
+        for p in doc["partitions"]:
+            p["loc"] = 50000
+        (CUR / "partitions.json").write_text(json.dumps(doc))
+        py("plan-agents.py", "plan")
+        self.assertGreater(load("agent-plan.json")["estimate"]["usd_high"], 2 * small)
 
 
 class Plan(Case):

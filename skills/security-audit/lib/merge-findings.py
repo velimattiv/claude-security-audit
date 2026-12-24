@@ -22,7 +22,7 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from audit_common import (CUR, LIB, RANK, SEVERITIES, file_lines, fingerprint, git, identity, line_hash, load_sibling,  # noqa: E402
+from audit_common import (CUR, LIB, RANK, SEVERITIES, file_lines, fingerprint, git, identity, is_protected, line_hash, load_sibling,  # noqa: E402
                           norm_path, now, read_json, read_jsonl, write_json, write_jsonl)
 
 NEEDED = ("id", "severity", "category", "partition", "file", "line", "cwe", "title")
@@ -89,6 +89,16 @@ class Merge:
                 self.repair.append(f"{a['id']}: no finished {', '.join(missing[:4])}" + (" ..." if len(missing) > 4 else ""))
                 self.gap(f"agent {a['id']} ({', '.join(a['areas'])[:80] or a['stage']})",
                          f"it did not finish {len(missing)} of {len(a['outputs'])} outputs: {', '.join(missing[:6])}", a["areas"])
+        for f in sorted(CUR.glob("sweep-in-*.json")):
+            n = f.stem.removeprefix("sweep-in-")
+            out = read_json(CUR / f"sweep-out-{n}.json", {}) if any(a["id"] == f"sweep-{n}" for a in self.plan["agents"]) else None
+            if out is None:
+                continue
+            out = {norm_path(k): v if isinstance(v, dict) else {} for k, v in (out if isinstance(out, dict) else {}).items()}
+            left = [f"{x['file']}:{line}" for x in read_json(f) for line, _ in x["units"] if str(line) not in out.get(x["file"], {})]
+            if left:
+                self.repair.append(f"sweep-{n}: {len(left)} functions have no answer in sweep-out-{n}.json: {', '.join(left[:5])}")
+                self.gap(f"function-by-function pass sweep-{n}", f"no answer for {len(left)} functions, such as {', '.join(left[:8])}")
         never = defaultdict(list)
         for (area, cat) in planned:
             if (area, cat) not in done:
@@ -116,6 +126,8 @@ class Merge:
                 why = "; ".join(problems[:2]) or re.sub(r"\s+", " ", (r.stdout + r.stderr))[-300:]
                 self.repair.append(f"{f.name}: invalid: {why}")
                 self.gap(f"output {f.name}", f"some rows are invalid, read them by hand: {why}"[:400])
+            for r in got:
+                r["_from"] = f.name
             rows += self.usable(got, f.name)
         cfg = read_json(CUR / "phase-06-config.json", {}) or {}
         rows += self.usable([r for r in cfg.get("findings") or [] if isinstance(r, dict)], "phase-06-config.json")
@@ -162,7 +174,13 @@ class Merge:
 
     # --- one row per flaw -------------------------------------------------
     @staticmethod
+    def is_claim(r):
+        return r["category"] != "methodology" and r.get("attacked") != "refuted" and r["evidence_class"] == "agent_judgement"
+
+    @staticmethod
     def fold(keep, drop):
+        if not drop.get("protected_by"):  # one reviewer sees a way past the control
+            keep.pop("protected_by", None)
         keep["aliases"] = sorted({*(keep.get("aliases") or []), drop["id"], *(drop.get("aliases") or [])} - {keep["id"]})
         keep["owasp_ids"] = sorted({*(keep.get("owasp_ids") or []), *(drop.get("owasp_ids") or [])})
         sites = list(keep.get("sibling_sites") or [])
@@ -190,6 +208,16 @@ class Merge:
             for d in g[1:]:
                 self.fold(g[0], d)
             out.append(g[0])
+        # two agents, one mistake, a line or two apart
+        for r in sorted(out, key=lambda r: (-RANK[r["severity"]], -len(r["description"]))):
+            if not any(r is x for x in out) or not self.is_claim(r):
+                continue
+            for d in [d for d in out if d is not r and self.is_claim(d) and (d["file"], d["cwe"]) == (r["file"], r["cwe"])
+                      and abs(d["line"] - r["line"]) <= 3 and d.get("_from") != r.get("_from")]:
+                self.fold(r, d)
+                out = [x for x in out if x is not d]
+        for r in rows:
+            r.pop("_from", None)
         by = {r["id"]: r for r in out}
         alias = {a: r for r in out for a in r.get("aliases") or []}
         known = {f.get("id") for f in (self.base or {}).get("findings_carryover") or []}
@@ -244,6 +272,8 @@ class Merge:
                 r["attacked"] = a
                 why = str(v.get("why") or "")
                 r["notes"] = f"Independent check: {why}"[:400]
+                if a == "partial" and v.get("protected_by"):
+                    r["protected_by"] = str(v["protected_by"])[:300]
                 for k in ("preconditions", "postconditions"):
                     if v.get(k):
                         r[k] = v[k]
@@ -330,7 +360,8 @@ class Merge:
                     if RANK[cur["severity"]] > RANK[sev]:  # reviewers differ, so this alone does not undo a decision
                         self.gap(f"accepted finding {f.get('id') or fp}",
                                  f"accepted as {sev}, but a reviewer now rates it {cur['severity']}: decide again")
-                elif accepted or expired:  # the code changed, or the date passed
+                elif accepted or expired or f.get("protected_by") and not cur.get("protected_by"):
+                    # the code changed, the date passed, or the control in front of it is gone
                     cur["run_status"] = "reopened"
                 continue
             if proof and not states & {"open", "accepted"}:
@@ -355,7 +386,10 @@ class Merge:
             if seen:
                 row["notes"] = f"Still open: {seen}"[:400]
             row["run_status"] = "open"
-            if accepted:
+            if row.get("protected_by") and any(s.get("unprotected") for s in said):
+                del row["protected_by"]
+                row["run_status"] = "reopened"
+            elif accepted:
                 row["run_status"] = "accepted"
                 if "open" in states and fp in recheck and not same_code(f, line):
                     row["run_status"] = "reopened"
@@ -426,7 +460,7 @@ def main():
     pairs = m.suggest(rows)
     for r in rows:
         # what was disproved or closed must not lend its effects to an attack chain
-        if r.get("attacked") == "refuted" or r["run_status"] == "closed":
+        if r.get("attacked") == "refuted" or r["run_status"] == "closed" or is_protected(r):
             r.pop("postconditions", None), r.pop("preconditions", None)
         if r["run_status"] == "new" and RANK[r["severity"]] >= RANK["HIGH"] and r["evidence_class"] == "agent_judgement" \
                 and not r.get("attacked"):

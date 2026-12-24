@@ -35,7 +35,7 @@ CONFIG_RX = re.compile(r"(^|/)(nginx|caddy|apache|httpd)[^/]*$|\.config\.\w+$|(^
                        r"^\.github/workflows/|\.(tf|bicep|bicepparam)$|(^|/)(k8s|helm|deploy)/", re.I)
 # What a later run needs. The committed copy leaves descriptions out.
 PRUNED = ("id", "fingerprint", "title", "severity", "severity_asserted", "severity_computed", "confidence", "evidence_class",
-          "category", "cwe", "file", "line", "partition", "first_seen_at", "severity_history", "lifecycle", "rule_family", "line_hash", "accepted_hash")
+          "category", "cwe", "file", "line", "partition", "first_seen_at", "severity_history", "lifecycle", "rule_family", "line_hash", "accepted_hash", "protected_by")
 
 
 def pruned_path():
@@ -273,11 +273,13 @@ def changes(mode, base_ref):
         if f.get("evidence_class") in ("heuristic_inventory", "governance") or f.get("category") == "methodology":
             continue
         places = {norm_path(f.get("file"))} | {norm_path(s.get("file")) for s in f.get("sibling_sites") or []}
+        guard = f.get("protected_by") or ""  # a flaw behind a control is looked at again when that control changes
+        places |= {t for t in touched if t in guard}
         moved = P.of(f.get("file"))
         accepted = is_accepted(f)
         was_accepted = (f.get("lifecycle") or {}).get("state") == "accepted"
         row = {k: f[k] for k in ("id", "fingerprint", "title", "description", "severity", "category", "cwe", "file", "line",
-                                 "suggested_fix", "sibling_sites", "verification_probe") if f.get(k) is not None}
+                                 "suggested_fix", "sibling_sites", "verification_probe", "protected_by") if f.get(k) is not None}
         row["id"] = known_id(f, twice)
         row["partition"] = moved["id"] if moved else f.get("partition")
         row["decision"] = (f.get("lifecycle") or {}) if accepted else None

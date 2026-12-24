@@ -174,6 +174,11 @@ def severity(row):
     return row.get("severity_computed") or row.get("severity") or "INFO"
 
 
+def is_protected(row):
+    """Unsafe code that a control elsewhere stops today. A serious one is never set apart."""
+    return bool(row.get("protected_by")) and RANK[severity(row)] < RANK["HIGH"]
+
+
 def line_text(line):
     return re.sub(r"\s+", " ", line).strip()
 

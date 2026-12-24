@@ -52,6 +52,17 @@ ownership, injection and list scoping find what a bundled reader skims over.
 Reading front-line code both ways, without either seeing the other's results,
 found serious flaws that one pass had missed.
 
+The `sweep` agents go function by function instead of attack by attack
+(`deepdive/lens-weakness.md`). In a measured run on a small application the other
+agents overlooked plain mistakes, or saw them and argued them away because a
+control stood in front. `sweep-in-<n>.json` lists the functions, and
+`merge-findings.py` sends the agent back when one has no answer.
+
+**Unsafe code behind a control** (`protected_by`) is never dropped. It has its own
+section in the report, stays in the baseline, is not uploaded, and is checked
+again when the control's file changes. The lead does not move a finding there: a
+reviewer or the disproving agent does.
+
 - `phase-05-<category>-<partition>[.suffix].jsonl` plus `.done` for every planned
   pair, and `phase-05-skipped.json`, must exist. `merge-findings.py` checks it.
 - **Do not review a category yourself to save an agent.** One mind covering
@@ -100,6 +111,7 @@ them carry an explicit pointer:
 | Lens | File | Applied in |
 |---|---|---|
 | Availability / integrity with no confidentiality component | `lens-availability-integrity.md` | cat-01, cat-02, cat-08, cat-12 |
+| Every function, one by one | `lens-weakness.md` | the `sweep` agents, updates and diffs |
 | What is reachable that should not be | `lens-exposure.md` | areas with web traffic or deployment files, and the config agent |
 
 A lens is not a 13th category because its findings are not a new kind of
@@ -287,6 +299,9 @@ positive costs a triager minutes and dies when they read the code. A wrong
 refutation files a real defect under a heading the reader is told to trust,
 *stops* them reading the code, and nothing downstream reopens it. This is the
 most dangerous class the calibration found.
+
+"A control elsewhere stops it" is not a refutation: that is `protected_by` (see the
+brief).
 
 A **refutation** is any claim that an alleged defect does NOT hold: a
 candidate dismissed, a control asserted sufficient, a severity lowered

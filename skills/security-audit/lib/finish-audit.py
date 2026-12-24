@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from audit_common import (CUR, LIB, RANK, SEVERITIES, die, fingerprint, now, output_dir, read_json,  # noqa: E402
+from audit_common import (is_protected, CUR, LIB, RANK, SEVERITIES, die, fingerprint, now, output_dir, read_json,  # noqa: E402
                           read_jsonl, severity, write_json, write_jsonl, write_text)
 
 ROWS = CUR / "phase-07-findings-computed.jsonl"
@@ -127,7 +127,7 @@ def main():
     if a.fail_on:
         bad = [r for r in read_jsonl(ROWS)[0] if r.get("run_status") in ("new", "reopened") and r.get("attacked") != "refuted"
                and r["evidence_class"] in ("agent_judgement", "external_scanner") and not r.get("annexed_to")
-               and r.get("confidence") != "POSSIBLE" and RANK[severity(r)] >= RANK[a.fail_on]]
+               and r.get("confidence") != "POSSIBLE" and not is_protected(r) and RANK[severity(r)] >= RANK[a.fail_on]]
         for r in bad:
             print(f"FAIL: {severity(r)} {r['id']} {r['file']}:{r['line']} {r['title']}")
         gaps = read_json(CUR / "coverage-gaps.json", {"areas": []}).get("areas")

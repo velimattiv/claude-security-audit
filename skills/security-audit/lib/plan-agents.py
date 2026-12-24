@@ -18,6 +18,9 @@ How areas are staffed follows the best run measured so far:
               keys, network and tokens.
   bundle      plugins, infrastructure, database, web pages. One agent each,
               every category.
+  sweep       every function of the front-line and background code, one by one,
+              looking for plain mistakes instead of attacks. A script lists the
+              functions and merge-findings.py checks that none was skipped.
 The lead sets `review` on a partition; otherwise it is guessed and shown.
 """
 import argparse
@@ -29,7 +32,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from audit_common import (CUR, SKILL, Partitions, config, die, norm_path, now, read_json,  # noqa: E402
+from audit_common import (CUR, SKILL, Partitions, config, die, is_protected, load_sibling, norm_path, now, read_json,  # noqa: E402
                           read_jsonl, repo_files, risk_score, write_json, write_text)
 
 PLAN = CUR / "agent-plan.json"
@@ -45,9 +48,23 @@ MODELS = {
     "inventory": {"model": "sonnet", "effort": None},
     "verify": {"model": "opus", "effort": None},      # tries to disprove serious findings
 }
-# Dollars per agent at list price, from one measured full audit (about 235K lines
-# in depth). One run on one codebase: good for an order of magnitude only.
-COST = {"critical": 2.9, "deep": 3.0, "inventory": 1.0, "verify": 2.2, "gap": 1.7, "config": 2.0, "privacy": 1.9}
+# Dollars per agent at list price: (small, large). Large is a measured full audit of
+# about 235K lines, small one of 2.5K lines. Between them it grows with the lines the
+# agent is given. Two runs: good for an order of magnitude only.
+COST = {"critical": (1.1, 2.9), "deep": (0.4, 3.0), "inventory": (0.3, 1.0), "verify": (0.55, 2.2), "gap": (0.35, 1.7),
+        "config": (0.45, 2.0), "privacy": (0.45, 1.9)}
+AREA_FULL, REPO_FULL = 40000, 200000  # lines at which the large price is reached
+SWEEP_LOC, SWEEP_UNITS = 12000, 500
+UNIT_RX = re.compile(
+    r"^\s*(?:export\s+|default\s+|public\s+|private\s+|protected\s+|internal\s+|static\s+|final\s+|abstract\s+|override\s+|"
+    r"suspend\s+|pub(?:\([^)]*\))?\s+|async\s+)*(?:"
+    r"(?:def|function\*?|func|fn|fun|sub)\s+(?:\([^)]*\)\s*)?(?P<a>[\w.$?!]+)"
+    r"|(?:const|let|var)\s+(?P<b>[\w$]+)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:function\b|\([^)]*\)\s*(?::[^=]+)?=>|\w+\s*=>)"
+    r"|(?:[\w$.]+\.)(?P<c>get|post|put|patch|delete|all|use|route|on|handle|command)\(\s*[\"'`/]"
+    r"|(?:[\w<>\[\],.?]+\s+)?(?P<d>(?!if\b|for\b|while\b|switch\b|catch\b|return\b|else\b|with\b|new\b|throw\b)[A-Za-z_$][\w$]*)"
+    r"\s*\([^;]*\)\s*(?::\s*[^={;]+|throws\s+[\w,. ]+)?\{\s*$)")
+NOT_SWEPT = re.compile(r"(^|/)(tests?|__tests__|specs?|fixtures|mocks?|node_modules|vendor|dist|build|generated)/|"
+                       r"(^|/)(test_[^/]*|tests|conftest)\.py$|[._-](test|spec)\.\w+$|\.(min|generated|pb|d)\.\w+$|Test\.(java|kt|cs)$", re.I)
 FRONT_LOC, BACK_LOC = 60000, 120000
 
 BUNDLE_RX = re.compile(r"infra|deploy|ci\b|tooling|plugin|extension|client|front|web|app\b|ui\b|mobile|"
@@ -88,8 +105,18 @@ class Plan:
     def __init__(self, doc=None):
         self.doc = doc or {"generated_at": now(), "mode": "full", "agents": []}
         self.models = models()
+        self.loc = {p["id"]: p.get("loc") or 0 for p in (read_json(CUR / "partitions.json", {}) or {}).get("partitions") or []}
 
-    def add(self, aid, stage, role, areas, cats, suffix="", task="", cost=None, files=None, outputs=None):
+    def price(self, kind, areas, files, lines):
+        small, large = COST[kind]
+        if lines is None and files:
+            lines = 5 * sum(count_lines(f) for f in files)
+        if lines is None:
+            lines = sum(self.loc.get(a, 0) for a in areas) if areas else None
+        part = lines / AREA_FULL if lines is not None else sum(self.loc.values()) / REPO_FULL
+        return round(small + (large - small) * min(1, part), 2)
+
+    def add(self, aid, stage, role, areas, cats, suffix="", task="", cost=None, files=None, outputs=None, lines=None):
         if any(a["id"] == aid for a in self.doc["agents"]):
             die(f"agent id {aid} is already in the plan")
         m = self.models[role]
@@ -98,7 +125,7 @@ class Plan:
         self.doc["agents"].append({
             "id": aid, "stage": stage, "role": role, "model": m.get("model"), "effort": m.get("effort"),
             "areas": areas, "categories": cats, "suffix": suffix, "outputs": outputs,
-            "estimated_cost": COST.get(cost or role, 2.0), "prompt": f"prompts/{aid}.md"})
+            "estimated_cost": self.price(cost or role, areas, files, lines), "prompt": f"prompts/{aid}.md"})
         root = os.getcwd()
         lines = [f"Read {root}/.claude-audit/current/brief.md and follow it exactly.", f"Agent id: {aid}"]
         if areas:
@@ -109,14 +136,15 @@ class Plan:
         if files:
             lines += ["", "Changed files, your starting point. Follow their callers and what they call:"]
             lines += [f"- {f}" for f in files]
+            lines += ["", f"In these files also do the pass in {SKILL}/steps/deepdive/lens-weakness.md, function by function."]
         lines += ["", task.strip()] if task.strip() else []
         write_text(CUR / "prompts" / f"{aid}.md", "\n".join(lines).rstrip() + "\n")
 
     def save(self):
         cost = sum(a["estimated_cost"] for a in self.doc["agents"])
-        self.doc["estimate"] = {"agents": len(self.doc["agents"]), "usd_low": round(cost * 0.6),
-                                "usd_high": round(cost * 1.7),
-                                "basis": "one measured run; excludes the orchestrating session"}
+        self.doc["estimate"] = {"agents": len(self.doc["agents"]), "usd_low": round(cost * 0.7),
+                                "usd_high": round(cost * 1.6),
+                                "basis": "from two measured runs; the orchestrating session comes on top"}
         write_json(PLAN, self.doc)
 
     def show(self):
@@ -126,6 +154,51 @@ class Plan:
                   f"{'all categories' if len(a['categories']) > 7 else ', '.join(a['categories'])}")
         e = self.doc["estimate"]
         print(f"\n{e['agents']} agents, very roughly ${e['usd_low']} to ${e['usd_high']} ({e['basis']}).")
+
+
+def count_lines(path):
+    try:
+        with open(path, "rb") as f:
+            return sum(1 for _ in f)
+    except OSError:
+        return 0
+
+
+def units(path):
+    """[[line, name]] for each function, handler and route of a file. Rough on purpose: the agent reads all lines."""
+    out = [[1, "(top of the file)"]]
+    for n, text in enumerate(Path(path).read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        m = UNIT_RX.match(text) if len(text) < 400 else None
+        if m:
+            out.append([n, next(x for x in m.groups() if x)])
+    return out
+
+
+def sweep(plan, P, parts, cats):
+    """One agent per ~12K lines reads every function. Large codebases use the cheaper model for background code."""
+    ext = tuple(load_sibling("validate-partition-coverage.py")._SOURCE_EXT)
+    wanted = {p["id"]: role for role, ps in parts for p in ps}
+    for f in CUR.glob("sweep-in-*.json"):
+        f.unlink()
+    groups = []
+    for f in repo_files():
+        area = P.of(f)
+        if not area or area["id"] not in wanted or not f.endswith(ext) or NOT_SWEPT.search(f):
+            continue
+        row = {"file": f, "area": area["id"], "lines": count_lines(f), "units": units(f)}
+        role = wanted[area["id"]]
+        g = next((g for g in groups if g["role"] == role and g["lines"] + row["lines"] <= SWEEP_LOC
+                  and g["units"] + len(row["units"]) <= SWEEP_UNITS), None)
+        if g is None:
+            g = {"role": role, "lines": 0, "units": 0, "files": []}
+            groups.append(g)
+        g["files"].append(row)
+        g["lines"] += row["lines"]
+        g["units"] += len(row["units"])
+    for n, g in enumerate(groups, 1):
+        write_json(CUR / f"sweep-in-{n}.json", g["files"])
+        plan.add(f"sweep-{n}", "deep-dive", g["role"], sorted({f["area"] for f in g["files"]}), cats, f".w{n}", SWEEP_TASK.format(
+            n=n, skill=SKILL), outputs=[f"phase-05-sweep-{n}.jsonl", f"sweep-out-{n}.json"], lines=g["lines"])
 
 
 def focus(parts, cats=None):
@@ -168,7 +241,7 @@ def write_brief():
     write_text(CUR / "brief.md", text)
 
 
-def plan_full(plan, parts, cats, a, profile):
+def plan_full(plan, P, parts, cats, a, profile):
     routes = {}
     for s in (read_json(CUR / "phase-02-surface.json", {}) or {}).get("surfaces") or []:
         if s.get("category") in ("http", "graphql", "rpc", "websocket", "webhook") or s.get("layer") == "http":
@@ -207,6 +280,7 @@ def plan_full(plan, parts, cats, a, profile):
         plan.add(f"all-{p['id']}", "deep-dive", "deep", [p["id"]], cats, task=focus([p]))
 
     if not a.categories:
+        sweep(plan, P, [("critical", by["front-line"]), ("deep", by["background"])], cats)
         plan.add("config", "config", "deep", [], [], outputs=["phase-06-config.json"], cost="config",
                  task=CONFIG_TASK.format(skill=SKILL) + (ASVS_TASK.format(skill=SKILL) if a.asvs else ""))
         if a.asvs:
@@ -278,6 +352,15 @@ def plan_update(plan, P, cats, a, profile):
         print("Nothing that needs a reviewer has changed.")
 
 
+SWEEP_TASK = """Task: read every function, one by one. Other reviewers look for attacks; you look for plain mistakes.
+Method: {skill}/steps/deepdive/lens-weakness.md. Do not open existing phase-05 files, and do not read the cat-*.md files.
+Input: .claude-audit/current/sweep-in-{n}.json, your files with the functions a script found: [line, name]. Read each file
+completely, line by line; "Search first" in the brief does not apply to you. The list can miss a function: cover it too.
+Write all findings to .claude-audit/current/phase-05-sweep-{n}.jsonl (then the .done file), each with the category and
+area it belongs to. One mistake per finding: two different mistakes in one function are two findings.
+Then write .claude-audit/current/sweep-out-{n}.json: {{"<file>": {{"<line>": "ok" or the finding ids there}}}} with an entry for
+every line number in the input. merge-findings.py checks that none is missing."""
+
 LISTS_TASK = """Task: inventory the database reads that return rows, for list scoping.
 Input: .claude-audit/current/lists-in-{n}.json, candidates grouped by handler.
 For every candidate decide what limits which ROWS come back, by reading the query and the helpers it calls.
@@ -323,6 +406,8 @@ can do it and what they really gain.
 Write .claude-audit/current/{out}, a list with one entry per finding:
 {{"id", "attacked": "confirmed|partial|refuted", "proposed_severity", "preconditions", "postconditions",
 "why": "at most 400 characters", "refutation_scope": "for refuted: exactly what you examined"}}
+If the code is wrong and only a control elsewhere stops the attack, that is "partial" with "protected_by": the control and its
+file:line. It is refuted only when the code is right or the input cannot get there in any setup.
 Do not soften a finding because it is hard to exploit; write the difficulty as a precondition. Do not call something
 refuted because one path is safe. Write no phase-05 files. Reply with one line per finding."""
 
@@ -334,7 +419,8 @@ def disprove(plan):
     done = {v.get("id") for f in CUR.glob("verdicts-*.json") for v in read_json(f, [])}
     floor = ("CRITICAL", "HIGH") if plan.doc.get("mode") in ("diff", "fix-check") else ("CRITICAL", "HIGH", "MEDIUM")
     todo = [r for r in rows if r["severity"] in floor and r.get("evidence_class") == "agent_judgement"
-            and r.get("run_status") == "new" and r.get("attacked") not in ("confirmed", "refuted", "partial") and r["id"] not in done]
+            and r.get("run_status") == "new" and r.get("attacked") not in ("confirmed", "refuted", "partial") and r["id"] not in done
+            and not is_protected(r)]
     if not todo:
         print("No unchecked serious finding.")
         return False
@@ -388,7 +474,7 @@ def main():
                 "## What counts here", f"**This audit covers only `{scope}`.** Read outside it to trace a path, but "
                 f"file findings inside it.\n\n## What counts here", 1))
         if a.mode == "full":
-            plan_full(plan, parts, cats, a, profile)
+            plan_full(plan, P, parts, cats, a, profile)
         elif a.mode == "update":
             plan_update(plan, P, cats, a, profile)
         else:
@@ -435,6 +521,7 @@ def plan_diff(plan, P, cats, mode):
 
 DIFF_TASK = """Review a change, not the whole codebase. The diff is .claude-audit/current/review.diff.
 Start with the REMOVED lines: which check, filter or limit is gone? Then the added lines, then the callers.
+Read the changed functions one by one as well, with the questions in steps/deepdive/lens-weakness.md of the skill.
 File a finding only if this change introduces it, brings it back, or exposes something that was out of reach before.
 Say which in `notes`: "introduced", "reopened" or "exposed". Older flaws you happen to see go in your reply, not in a file.
 Write phase-05 files only for categories where you found something. When finished, write
