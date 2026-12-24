@@ -14,6 +14,12 @@ and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   installation, backup behavior, headless routing, path discovery, and
   subagent adapter drift.
 
+### Fixed
+
+- TruffleHog could delete itself during an audit: it updates itself at startup,
+  and a failed update removed the installed binary. Every call now passes
+  `--no-update`, and a test checks that they do.
+
 ### Changed
 
 - Skill preflight warns loudly when multiple discovered installations have

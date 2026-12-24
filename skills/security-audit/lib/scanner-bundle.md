@@ -38,11 +38,14 @@ hints are authoritative for `scripts/install-scanners.sh`.
 
 - **Role.** Verified-secret sweep (validates credentials against vendor APIs).
 - **Install.** `curl -sSfL https://raw.githubusercontent.com/trufflesecurity/trufflehog/main/scripts/install.sh | sh -s -- -b /usr/local/bin` (read before running on your host).
-- **Invoke.** `trufflehog git file://. --json --results=verified > phase-04-scanners/trufflehog.json`
+- **Invoke.** `trufflehog --no-update git file://. --json --results=verified > phase-04-scanners/trufflehog.json`
   - Flag note: `--only-verified` is soft-deprecated as of trufflehog 3.88+ in
     favour of `--results=verified` (which also accepts `unknown`/`unverified`).
     `--only-verified` still works on 3.95.x but emits a deprecation notice;
     use `--results=verified`.
+  - **`--no-update` is required.** TruffleHog updates itself at startup. In an
+    audit container the update failed after the old binary was already gone, so
+    the scanner deleted itself. A pinned tool must not replace itself anyway.
 - **Output.** JSONL; convert to SARIF during post-processing.
 - **Caveat.** `--results=verified` makes network calls to vendor APIs. Document this in the report's provenance section. A `--no-verification` alternative exists if outbound calls are disallowed.
 
