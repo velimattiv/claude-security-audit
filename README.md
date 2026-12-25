@@ -27,8 +27,8 @@ It is MIT licensed, runs locally, and uploads nothing unless you ask.
 
 > **How good is it?** On five small benchmark applications a development version found 8%
 > more labelled flaws than the same model with a plain prompt, at seven times the cost and
-> with a much longer list. The released version has not been scored, nor run on a large
-> codebase. [docs/BENCHMARKS.md](docs/BENCHMARKS.md) has the numbers, good and bad. For one
+> with a much longer list. This version, on one more application, found 32 of 33 flaws where
+> the plain prompt found 28, for $4.74 against $0.61. It has not run on a large codebase yet. [docs/BENCHMARKS.md](docs/BENCHMARKS.md) has the numbers, good and bad. For one
 > small application, once, a plain prompt may be all you need.
 
 **GitHub Copilot CLI** is supported on a best-effort basis: the installer and

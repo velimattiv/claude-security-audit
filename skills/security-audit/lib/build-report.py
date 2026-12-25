@@ -202,7 +202,7 @@ def report(b, plan):
     W.append(f"- **How they were found:** {sum(r in b['judgement'] for r in live)} by a reviewer reading the code, "
              f"{sum(r in b['scanner'] for r in live)} by an external scanner")
     W.append(f"- **Not counted:** {len(shielded)} unsafe but currently protected, {len(questions)} open questions, {len(b['disputed'])} disputed, {len(b['leads'])} unchecked leads")
-    W.append(f"- **Not covered:** {len(gaps)} gaps, listed below" if gaps else "- **Not covered:** nothing known")
+    W.append(f"- **Not covered:** {len(gaps)} gaps, listed below" if gaps else "- **Not covered:** every planned check was done. The code was read, not run")
     raised = sum(RANK[severity(r)] > RANK.get(r.get("severity_asserted"), 9) for r in live)
     if raised:
         W.append(f"- **Raised because flaws combine into an attack path:** {raised}")

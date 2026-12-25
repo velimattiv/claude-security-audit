@@ -7,9 +7,8 @@ and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [3.0.0] — 2026-12-25
 
-Root causes first, and cheap enough to run often. Its reading passes ran on six benchmark
-applications. The new sorting and proving steps were tried on saved findings of those. The whole has not
-run on a large codebase yet. [docs/BENCHMARKS.md](docs/BENCHMARKS.md) has the results.
+Root causes first, and cheap enough to run often. Tested on small benchmark applications
+only: it has not run on a large codebase yet. [docs/BENCHMARKS.md](docs/BENCHMARKS.md) has the results.
 
 ### Added
 

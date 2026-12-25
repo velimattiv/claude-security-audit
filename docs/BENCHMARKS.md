@@ -1,8 +1,8 @@
 # How good is this skill?
 
-**Honest answer: on small applications it finds a little more than the same model with
-a plain prompt, costs several times as much, and listed far more. On large ones we do
-not know.** What follows is what was measured, good and bad.
+**Honest answer: on small applications it finds somewhat more than the same model with
+a plain prompt, costs several times as much, and lists far more, sorted by root cause.
+On large ones we do not know.** What follows is what was measured, good and bad.
 
 ## What was measured
 
@@ -36,8 +36,23 @@ all findings into root causes, rates those, and has the serious ones proved:
   three runs out of three. On 856 real reports it disproved 23, among them some labelled flaws in
   code that no request can reach today. Those now stay, marked as blocked.
 
-**v3.0.0 as released has not been scored.** The five applications helped to design it, so
-they cannot test it any more. That needs fresh ones.
+**v3.0.0 on one fresh application.** The five applications helped to design it, so they
+cannot test it any more. A sixth was drawn by a fixed random rule and audited once: a
+lending service in Python and React, 33 labelled flaws, about 3,000 lines of Python.
+
+| | Found | Extra | F3 | Cost at list price |
+|---|---|---|---|---|
+| Sonnet 5.6 (high), the benchmark's plain prompt | 28 | 26 | 79.8 | $0.61 |
+| v3.0.0, everything it lists | 32 | 159 | 65.6 | $4.74 |
+| Of that, only what its critical and high root causes hold | 22 | 77 | 55.6 | same |
+
+It found four more flaws, and the one it missed, the plain prompt missed too. Sorting and
+proving lost none that the reading passes had found. F3 is lower again, because of the
+longer list. A person starts with 31 root causes, 8 of them critical or high today, instead of
+the whole list. The run took ten minutes. The scripts that write the report got small
+fixes after it, so its saved answers went through them again before scoring, with the
+same root causes. One application, one run: it shows that the design works, not by how
+much it is better.
 
 **Claude Code's `/security-review`,** on one of the five (37 labelled flaws, matched by
 hand for everyone): 20 and 21 flaws in short lists of 22 and 26, for $5.14 and $4.37. The

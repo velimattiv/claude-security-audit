@@ -423,6 +423,8 @@ class Merge:
                             "run_id": self.run, "severity": new, "reason": f"Independent check: {why or 're-rated'}"[:400],
                             "reason_kind": "rescoped"})
                         r["severity"] = new
+                        if RANK[new] >= RANK["HIGH"] and "sibling_sites" not in r:  # its finder rated it lower and did not have to list them
+                            r["sibling_pattern"], r["sibling_sites"] = "reported per place", []
                     if new in RANK and new != "INFO":
                         self.rated.add(r["id"])
 
