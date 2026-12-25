@@ -66,7 +66,7 @@ def read_json(path, default=None, required=False):
     try:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
-        die(f"cannot read {path}: {e}")
+        return die(f"cannot read {path}: {e}")
 
 
 def read_loose(path, kind=list):
@@ -308,7 +308,7 @@ def fingerprint(row, taken=()):
         lines = Path(norm_path(row.get("file"))).read_text(encoding="utf-8", errors="replace").splitlines()
         text = line_text(lines[int(row["line"]) - 1])
     except (OSError, ValueError, KeyError, IndexError, TypeError):
-        pass
+        pass  # no such line any more: identity() falls back to the title
     n = 0
     while (fp := identity(row, text, n)) in taken:
         n += 1

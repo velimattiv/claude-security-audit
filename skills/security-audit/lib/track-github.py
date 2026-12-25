@@ -138,7 +138,8 @@ def main():
         die("--repo must be owner/name")
     info = repo(a.repo)
     if a.cmd == "dismissals":
-        return dismissals(info, a.apply)
+        dismissals(info, a.apply)
+        return
     doc, results = load()
     preview(info, results)
     if a.cmd == "upload":

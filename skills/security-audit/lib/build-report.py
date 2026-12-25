@@ -242,8 +242,8 @@ def report(b, plan):
         else:
             W.append("Nothing is critical or high today.\n")
         if len(roots) > len(first):
-            W += ["## The other root causes\n", "Real, but less urgent. Nothing was left out: look at the third column before you change or remove "
-                  "a control.\n", *cause_table(roots[len(first):], len(first) + 1)]
+            W += ["## The other root causes\n", ("Real, but less urgent. Nothing was left out: look at the third column before you "
+                                                  "change or remove a control.\n"), *cause_table(roots[len(first):], len(first) + 1)]
 
     W += ["## Findings\n", "The single findings, for whoever fixes them. findings.json has the same list.\n"]
     if not live:
@@ -257,8 +257,8 @@ def report(b, plan):
         W += ["### C. Governance\n", "About this audit's own records, not your code.\n",
               *[f"- **{g['severity']}** {cell(g['title'])}: {cell(g.get('description'))}" for g in failed], ""]
     if shielded:
-        W += ["## Unsafe, but currently protected\n", "The code is wrong, and one control elsewhere is all that stops an attack today. "
-              "Fix these when you are in the file, and before you change that control.\n",
+        W += ["## Unsafe, but currently protected\n", ("The code is wrong, and one control elsewhere is all that stops an attack today. "
+                                                       "Fix these when you are in the file, and before you change that control.\n"),
               "| If the control fails | Flaw | Location | Protected by |", "|---|---|---|---|"]
         W += [f"| {severity(r)} | {cell(r['title'])} | {places(r)} | {cell(r['protected_by'])} |" for r in sort(shielded)]
         W.append("")
@@ -277,8 +277,8 @@ def report(b, plan):
                 W.append(f"| {lc.get('kind') or name} | {severity(r) if name != 'closed' else '-'} | {cell(r['title'])} | {at(r)} | {cell(why)} |")
         W.append("")
     if b["disputed"]:
-        W += ["## Disputed\n", "Someone tried to prove these and could not, or found the control that stops them. A disproof can be "
-              "wrong, and covers only what its scope says.\n", "| Proposed | Claim | Location | What was examined |", "|---|---|---|---|"]
+        W += ["## Disputed\n", ("Someone tried to prove these and could not, or found the control that stops them. "
+                               "A disproof can be wrong, and covers only what its scope says.\n"), "| Proposed | Claim | Location | What was examined |", "|---|---|---|---|"]
         W += [f"| {r.get('severity_asserted') or r['severity']} | {cell(r['title'])} | {at(r)} | {cell(r.get('refutation_scope'))} |"
               for r in sort(b["disputed"])]
         W.append("")

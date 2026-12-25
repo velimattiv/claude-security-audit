@@ -35,7 +35,6 @@ Who reads what, and why (measured on one small and one large project):
               times, and cost less than the stronger model.
 """
 import argparse
-import json
 import math
 import os
 import re
@@ -43,7 +42,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from audit_common import (VERDICTS, AUDIT, CUR, SERIOUS, SKILL, SMALL_LOC, Partitions, config, count_lines, die, is_protected, norm_path,  # noqa: E402
+from audit_common import (VERDICTS, AUDIT, CUR, SERIOUS, SKILL, SMALL_LOC, Partitions, config, count_lines, die, norm_path,  # noqa: E402
                           now, read_json, read_jsonl, read_loose, repo_files, reviewable, risk_score, write_json, write_text)
 
 PLAN = CUR / "agent-plan.json"

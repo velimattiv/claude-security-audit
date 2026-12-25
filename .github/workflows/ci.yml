@@ -15,7 +15,19 @@ permissions:
   contents: read
 
 jobs:
+  # The branch rules ask for a check called "validate". The two runs below have
+  # their Python version in the name, so this one speaks for both.
   validate:
+    needs: tests
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.tests.result }}
+
+  tests:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
