@@ -51,7 +51,7 @@ Usage:
       [--partition <id>] [--out findings.jsonl] [--quiet]
 
 Inputs may be passed positionally (classified by their top-level keys, so
-`tests/fixtures/egress/deck-bug/*.json` works) or via explicit flags.
+`tests/fixtures/egress/export-bug/*.json` works) or via explicit flags.
 
 Exit codes:
   0  clean — coverage satisfied, no HIGH/CRITICAL deficit
@@ -75,7 +75,7 @@ GATE_NONE, GATE_AUTHN, GATE_AUTHZ, GATE_VERIFIED = 0, 1, 2, 3
 _RANK_KEYWORDS = [
     # (rank, [keywords]) — checked high-to-low; first hit wins.
     (GATE_VERIFIED, ["2fa", "mfa", "otp", "verif", "step-up", "step up",
-                     "__sv", "sv_", "email code", "email-code", "share gate",
+                     "email code", "email-code", "share gate",
                      "share-gate", "second factor"]),
     (GATE_AUTHZ, ["role", "rbac", "admin", "permission", "scope", "canaccess",
                   "can_access", "owner", "ownership", "tenant", "org", "acl",
@@ -94,7 +94,7 @@ _RANK_KEYWORDS = [
 #   * a `console.log(JSON.stringify(summary))` in a developer's own CLI, flagged
 #     because the resource's floor came from a CRON SCHEDULER resolve-layer
 #     surface;
-#   * `ExportCsvButton.vue:31` — a client-side `<a download>` click — flagged for
+#   * `DownloadButton.vue:12` — a client-side `<a download>` click — flagged for
 #     not enforcing a server gate that lives in
 #     `server/api/v1/reports/export.get.ts`.
 # A Vue click handler cannot enforce a gate and a cron worker's HMAC is not a
@@ -111,8 +111,7 @@ DEFAULT_LAYER = "http"
 # Ordered; first match wins. Specific beats generic — `server/workers/` must be
 # read as a worker before `server/` is read as an HTTP handler.
 #
-# `app/` is the trap. It is the browser directory in Nuxt 4 (the calibration
-# target) and server code in Rails (`app/controllers`), Laravel (`app/Http`),
+# `app/` is the trap. It is the browser directory in Nuxt and server code in Rails (`app/controllers`), Laravel (`app/Http`),
 # Flask and FastAPI. So `app/` alone means nothing here: the browser rule matches
 # `app/` only when followed by a client-shaped subdirectory, and Rails/Laravel's
 # server subdirectories are claimed explicitly above it. Anything unrecognised
@@ -197,7 +196,7 @@ def infer_layer(explicit, path=None, partition=None, category=None):
 # Layers with no second party to authorize. `browser` code executes on the
 # caller's own machine — the browser IS the caller — so "did you check this
 # caller's role before emitting the bytes?" has no answer there and the gate the
-# rule asks for is architecturally impossible. Measured: `ExportCsvButton.vue:31`,
+# rule asks for is architecturally impossible. Measured: `DownloadButton.vue:12`,
 # a client-side `<a download>` click, was filed for not enforcing a gate that
 # lives (correctly) in `server/api/v1/reports/export.get.ts`.
 #
@@ -266,8 +265,8 @@ DESTINATIONS = ("network", "local_fs", "local_stdout")
 DEFAULT_DESTINATION = "network"
 
 # `path_control` answers 4.3's question, which is NOT "is it a file" but "who
-# chooses the path". A repo-steerable state directory made a hook write a live
-# OAuth access token into an ATTACKER'S working tree — exfil with no network call
+# chooses the path". A tool that takes its folder from the repository it runs in
+# can write a live access token where an ATTACKER reads it — exfil with no network call
 # and therefore invisible to every rule in this file before v2.6. So a fixed or
 # operator-owned destination is benign (2.5) while the identical write to a path
 # an untrusted repo/argv/env/caller can steer is the critical case (4.3).
@@ -321,7 +320,7 @@ _CAPABILITY_ONLY = ["none", "public", "open", "unauthenticated", "anonymous",
 # must rank GATE_NONE even though it contains positive keywords ("no role check"
 # contains "role"; "unauthenticated" contains "auth"). Negation dominates. The
 # failure direction is deliberately conservative: an ambiguous/negated gate is
-# treated as NO gate, so we over-flag (triaged) rather than miss (the deck bug).
+# treated as NO gate, so we over-flag (triaged) rather than miss a bypass.
 # This makes the ranker robust to free text instead of depending on the agent
 # writing the one magic value "none".  [v2.4 P0-1 fix]
 _NEGATION = ["none", "no ", "no-", "not ", "without", "missing", "absent",
@@ -340,11 +339,10 @@ def _has_negation(t):
 # severity rule at the bottom of reconcile() — CRITICAL when br == GATE_NONE and
 # floor >= GATE_AUTHZ — the emergent behaviour was that **the more precisely an
 # analyst described a real control, the more likely it ranked 0 and was filed
-# CRITICAL**. Filed CRITICAL in the calibrated run, gate text verbatim:
+# CRITICAL**. Filed CRITICAL in the calibrated run, gate text such as:
 #
-#   "0600 + chmod + atomic rename, with a compare-and-swap against the bytes read
-#    so a concurrent redeem's freshly written credential is never clobbered;
-#    unparseable JSON aborts rather than rewrites"
+#   "written with 0600 to a temporary file and renamed in one step; a file that
+#    changed in the meantime is left alone; invalid JSON stops the write"
 #
 # — a paragraph of genuine, correct hardening containing not one of the ranker's
 # keywords. `gate_rank_hint` gives the inventory agent a structured channel to
@@ -471,8 +469,8 @@ def classify_inputs(paths):
 # failed to match their inventory entries and the coverage gate raised phantom
 # failures. This function is also imported by validate-collection-scoping.py
 # (`_norm = _ve._norm`), so it was one bug in two validators; together with bug 2
-# (no ignore file) it produced 64 phantom coverage failures that MASKED 7 real
-# credential gaps and 129 real collection gaps. A fail-closed gate failing in the
+# (no ignore file) it produced many phantom coverage failures that MASKED several real
+# credential gaps and many real collection gaps. A fail-closed gate failing in the
 # noisy direction is precisely how a fail-closed gate stops being trusted.
 _LEADING_DOTSLASH = re.compile(r"^(?:\./)+")
 
@@ -686,7 +684,7 @@ def coverage_failures(sinks_doc, creds_doc, candidates):
             f"UNACCOUNTED candidate {cand.get('kind', '?')} at {cf}"
             f"{':' + str(cl) if cl else ''} — no sink/credential/dismissal within "
             f"{_COVERAGE_LINE_TOLERANCE} lines. The agent must classify every "
-            "candidate (silent omission is how the original bug survived)."
+            "candidate (what is left out silently is never checked)."
         )
     return fails
 
@@ -733,16 +731,16 @@ _CRED_PATTERNS = re.compile(
     r"getSignedUrl\(|createHmac\(|x-api-key|personal.?access", re.I)
 
 # --- Local-filesystem egress anchors (v2.6 story 4.3) ----------------------
-# A repo-steerable state directory made a hook write a live OAuth access token
-# into an attacker's working tree. No network call, so nothing in the patterns
-# above could see it and the calibrated run missed the class entirely.
+# A tool that takes its folder from the repository it runs in can write a live
+# access token where an attacker reads it. No network call, so nothing in the
+# patterns above can see it.
 #
 # DELIBERATELY NARROWER THAN THE REST OF THIS FILE. Every other anchor here is
 # broad by doctrine (recall over precision; the agent prunes into dismissed[]),
 # but `writeFileSync` is not a rare shape — an unqualified sweep would add
 # hundreds of candidates to a fail-closed coverage gate, and story 2.8 is the
-# record of what happens when that gate gets noisy: 64 phantom failures masked 7
-# real credential gaps and 129 real collection gaps. So a filesystem write only
+# record of what happens when that gate gets noisy: many phantom failures masked several
+# real credential gaps and many real collection gaps. So a filesystem write only
 # becomes a candidate when the same line also names something credential-shaped,
 # which is exactly the case the triage found. The residual gap is stated in
 # lib/egress-detection.md rather than papered over: a credential persisted via a
@@ -1058,10 +1056,9 @@ def reconcile(sinks_doc, creds_doc, surface_doc, profile_doc, partition):
                     ))
 
         # --- R6: egress that never touches the network (v2.6 story 4.3) ------
-        # A repo-steerable state directory made a hook write a live OAuth access
-        # token into an ATTACKER'S working tree. No network call, so no rule in
-        # this file could see it, and the calibrated run missed it entirely —
-        # the triagers rated it CRITICAL. The discriminator is NOT "is it a file"
+        # A tool that takes its folder from the repository it runs in can write a
+        # live access token where an ATTACKER reads it. No network call, so no
+        # other rule in this file can see it. The discriminator is NOT "is it a file"
         # (story 2.5's benign `0600` write to the device's own home is also a
         # file) but WHO CHOOSES THE PATH.
         for s in sinks_for_r:
@@ -1132,9 +1129,7 @@ def reconcile(sinks_doc, creds_doc, surface_doc, profile_doc, partition):
                 + (f", and the ledger records '{cred_name}' as minted at this site" if carries else "")
                 + f". This is egress with no network call: whoever chooses the path chooses the "
                 f"reader. The v2.5 rule set modelled network modalities only, so this class was "
-                f"invisible — a repo-steerable state directory that made a hook write a live "
-                f"access token into an attacker's own working tree was missed entirely. Anchor "
-                f"the destination to an operator-owned directory (path_control: fixed/own_config) "
+                f"invisible. Anchor the destination to an operator-owned directory (path_control: fixed/own_config) "
                 f"and keep the restrictive mode.",
             ))
 

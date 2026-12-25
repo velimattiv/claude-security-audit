@@ -329,7 +329,7 @@
     },
     "first_seen_at": {
       "type": "string",
-      "description": "ISO-8601 timestamp of the first run that reported this fingerprint. Carried forward by Phase 8, never reset. Without it the L1 age gate cannot tell a fresh finding from one that has been open for 96 days."
+      "description": "ISO-8601 timestamp of the first run that reported this fingerprint. Carried forward by Phase 8, never reset. Without it the L1 age gate cannot tell a fresh finding from one that has been open for months."
     },
     "lifecycle": {
       "type": "object",
@@ -375,7 +375,7 @@
             "string",
             "null"
           ],
-          "description": "Test id/path of a regression test that FAILS against the vulnerable code. Required for state=verified (gate L3). In the incident this gate exists for, the fix shipped with no denial test and a sibling test mocked the very gate it should have pinned — so 'fixed' was never mechanically proven and the class recurred on a different endpoint."
+          "description": "Test id/path of a regression test that FAILS against the vulnerable code. Required for state=verified (gate L3). A fix without a denial test is not mechanically proven, and the class can come back on a different endpoint."
         },
         "kind": {
           "type": [
@@ -388,7 +388,7 @@
     },
     "sibling_sites": {
       "type": "array",
-      "description": "REQUIRED on any finding that survives to HIGH+. Every OTHER site in the repo matching this defect's shape. An empty array is a positive CLAIM — 'the cited site is the only one' — not a silent omission, and `sibling_pattern` must be present to back it. Exists because the calibrated run showed the tool finds instances, not classes: of 34 defects the triage found and the audit missed, the majority were the second, third and fourth site of a defect the audit correctly found once (4 region-root writers filed as 2, 10 postgres() call sites filed as 'all four', 25 RLS bypass clauses filed as 1 policy, 10 mutable action tags filed as 4, 7 plain-HTTP downgrades filed as 1). Each of those counts is a one-line grep. A mechanical sweep does not get bored at nine; both the tool and eight engineers did.",
+      "description": "REQUIRED on any finding that survives to HIGH+. Every OTHER site in the repo matching this defect's shape. An empty array is a positive CLAIM — 'the cited site is the only one' — not a silent omission, and `sibling_pattern` must be present to back it. Exists because a measured run showed the tool finds instances, not classes: most defects it missed were the second, third or fourth site of a defect it had correctly found once. Each of those counts is a one-line grep.",
       "items": {
         "type": "object",
         "required": [
@@ -437,7 +437,7 @@
         "null"
       ],
       "maxLength": 400,
-      "description": "REQUIRED on any refutation (a claim that an alleged defect does NOT hold, including 'What is sound' rows). States the BOUNDARY of what was actually examined: the module, the file set, or the call-graph depth read. A refutation may only be scoped to what was examined. In the calibrated run a refutation true of ONE module ('the key never leaves the module') was generalised to a system property and filed a real HIGH under a heading readers are told to trust — two call sites hand a GitHub App signing key to a function that sets `Authorization: Bearer`. A wrong refutation is MORE dangerous than a false positive: a false positive costs a triager minutes and is self-correcting; a wrong refutation stops them reading the code and nothing downstream reopens it."
+      "description": "REQUIRED on any refutation (a claim that an alleged defect does NOT hold, including 'What is sound' rows). States the BOUNDARY of what was actually examined: the module, the file set, or the call-graph depth read. A refutation may only be scoped to what was examined. A refutation true of ONE module ('the key never leaves the module') is not a system property: a caller of the accessor can still pass the key on. A wrong refutation is MORE dangerous than a false positive: a false positive costs a triager minutes and is self-correcting; a wrong refutation stops them reading the code and nothing downstream reopens it."
     },
     "fix_confidence": {
       "enum": [
@@ -445,11 +445,11 @@
         "inferred",
         "untested"
       ],
-      "description": "How much to trust `suggested_fix` — SEPARATE from how much to trust the finding. `verified` requires a cited line in the actual dependency/driver/API being asserted about. Exists because the calibrated run produced six findings on one Postgres-TLS defect where the FINDING was right on all six and the FIX was wrong on five: five prescribed a nine-site code change plus CA bundling, one prescribed a one-word `?sslmode=verify-full` substitution and cited the driver source proving it. The correct one was in the minority. Fix text is what gets executed; it currently inherits the finding's confidence for free."
+      "description": "How much to trust `suggested_fix` — SEPARATE from how much to trust the finding. `verified` requires a cited line in the actual dependency/driver/API being asserted about. Exists because several findings can be right about one defect and still disagree about the fix, and the correct fix can be the one in the minority. Fix text is what gets executed; it currently inherits the finding's confidence for free."
     },
     "deployment_reachability": {
       "type": "object",
-      "description": "Whether this finding's code path can be reached in a DEPLOYED environment. Gates R3 chain escalation (see steps/phase-07-synthesis.md §7.15). Exists because a finding asserted LOW and computed CRITICAL sat on a dev-mode path guarded by an environment allowlist of {local, sandbox} with a fail-closed `unknown` default — structurally unreachable in dev, staging and production. The analyst who rated it LOW knew that; the information had no channel to reach the composer, which overrode the rating BLIND. Fail-open by design: absent or `reachable` means escalation proceeds.",
+      "description": "Whether this finding's code path can be reached in a DEPLOYED environment. Gates R3 chain escalation (see steps/phase-07-synthesis.md §7.15). Exists because a finding asserted LOW and computed CRITICAL sat in code that runs only in a local development mode. The analyst who rated it LOW knew that; the information had no channel to reach the composer, which overrode the rating BLIND. Fail-open by design: absent or `reachable` means escalation proceeds.",
       "required": [
         "state"
       ],

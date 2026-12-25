@@ -7,27 +7,27 @@
   "flags_summary": {},
   "surfaces": [
     {
-      "id": "plugin:cli:enroll-resolve",
-      "partition": "plugin",
+      "id": "print:cli:pair",
+      "partition": "print",
       "category": "cli_admin",
       "method": null,
-      "path": "otlp-forwarder --enroll",
-      "registration_file": "plugin/scripts/otlp-forwarder.mjs",
-      "handler_file": "plugin/scripts/otlp-forwarder.mjs",
-      "line_range": [60, 110],
+      "path": "queue --pair",
+      "registration_file": "tools/print/queue.mjs",
+      "handler_file": "tools/print/queue.mjs",
+      "line_range": [20, 45],
       "handler_hash": null,
       "auth_required": true,
-      "auth_middleware": ["requireEnrolmentToken"],
+      "auth_middleware": ["requirePairingToken"],
       "roles_required": [],
       "params": [],
       "trust_zone": "internal",
       "data_ops": ["read"],
       "framework": "node",
-      "serves_resource": "OtlpSpan",
-      "intended_gate": "operator enrolment token + org scope check before the relay will resolve a stream",
+      "serves_resource": "Label",
+      "intended_gate": "operator pairing token + org scope check before the queue answers",
       "emits_bytes": false,
       "guarded_paths": [
-        {"branch_id": "enrolled", "condition": "valid enrolment token", "enforced_gate": "operator enrolment token + org scope check", "serves_bytes": false}
+        {"branch_id": "paired", "condition": "valid pairing token", "enforced_gate": "operator pairing token + org scope check", "serves_bytes": false}
       ]
     }
   ]

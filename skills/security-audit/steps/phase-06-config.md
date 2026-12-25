@@ -297,7 +297,7 @@ under an `ssdf` key; surface them in the Phase 7 report's coverage section.
 ## 6.19 — Authorized-Egress Reconciliation (the cross-layer / missing-enforcer pass)
 
 **Always runs. This is the pass that catches the control-with-no-enforcer /
-confused-deputy / capability-URL class** (the deck-2FA bug) — the class that
+confused-deputy / capability-URL class** (a share link whose check only one route enforces) — the class that
 per-partition, per-handler deep-dives structurally cannot see, because the
 credential's writer and the resource's byte-serving sink live in different
 partitions and each looks locally fine. Inputs: the GLOBAL `phase-02-sinks.json`
@@ -330,7 +330,7 @@ gate-deficit via rules R2-R5:
 - **R2** — R served by ≥2 sinks with differing min-branch gates ⇒ the weaker is a deficit (CWE-862).
 - **R3** — a byte-serving branch that is ungated / gated only by "identifier known" on a sensitive R (CWE-639/441).
 - **R4** — a credential minted (writers≠∅) but with **zero readers anywhere** — pure theatre (CWE-862). (Reader-based, NOT substring — a credential consumed in middleware is correctly NOT flagged.)
-- **R5** — R's strongest gate sits only on a resolve/identify surface (not a byte sink) ⇒ flag every byte-serving sink for R (CWE-862). **This is the deck-2FA rule.**
+- **R5** — R's strongest gate sits only on a resolve/identify surface (not a byte sink) ⇒ flag every byte-serving sink for R (CWE-862).
 
 > **How gates are ranked (controlled, negation-aware).** `enforced_gate` /
 > `intended_gate` free text is ranked NONE < AUTHN < AUTHZ < VERIFIED by keyword,
@@ -395,9 +395,8 @@ what turns "the inventory says weak" into "here is the request that proves it".
 >    positive costs a triager minutes and is self-correcting — they read the code
 >    and move on. A wrong refutation files a real HIGH under a heading the reader
 >    is told to trust and *stops* them reading the code; nothing downstream
->    reopens it. In the calibrated run, a refutation true of one module was
->    generalised to a system property and buried a live HIGH in which two call
->    sites handed a signing key to a function that set `Authorization: Bearer`.
+>    reopens it. For example, "the key never leaves this module" can be true of the
+>    module that was read and false of the system, because a caller passes the key on.
 >    When the finding alleges *credential X reaches sink Y* and the sub-agent
 >    refutes it by reading X's producer, **require a caller enumeration of the
 >    accessor before accepting the refutation.**
@@ -410,7 +409,9 @@ what turns "the inventory says weak" into "here is the request that proves it".
 
 ## 6.20 — Collection-Scoping Reconciliation (v2.5)
 
-**Always runs.** §6.19 asks whether every path that emits a resource's *bytes* is
+**Only after `inventory.py split --judge-lists`, and `inventory.py join` runs it then.**
+Without that switch nobody judged the queries one by one, and the reviewers of
+`collection_scope` got them as a list instead. §6.19 asks whether every path that emits a resource's *bytes* is
 gated. This asks a different question that §6.19 structurally cannot: **does the
 query bind rows to the caller?** The handler that motivated this returns JSON, so
 it never entered the sink inventory at all; and its gate *is* consumed — just at

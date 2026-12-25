@@ -59,7 +59,7 @@
     verification step), **every** layer that subsequently serves the resource's
     bytes re-enforces that same gate. A control minted at one layer but not
     consumed on the content-serving path is the control-with-no-enforcer /
-    confused-deputy class. Do NOT treat "the identifier (deckId/UUID/token) is
+    confused-deputy class. Do NOT treat "the identifier (albumId/UUID/token) is
     hard to guess" as a gate — it is handed to clients and is not secret. This
     invariant is checked mechanically by the Phase 6 §6.19 Authorized-Egress
     reconciliation (`lib/validate-egress.py`) over the global sink +
@@ -283,9 +283,9 @@ Verification of Data Authenticity) for missing `iss`/`aud` validation.
 ### Consistency-with-a-sibling is NOT proof of correctness
 
 When a handler mirrors a sibling endpoint's access-control pattern ("this serves
-content the same way `build-output` does"), do **not** conclude it is safe because
+content the same way the other route does"), do **not** conclude it is safe because
 it is *consistent*. Consistency with a flawed baseline reproduces the flaw and
-reads as correct — this is exactly how the deck-2FA gap propagated to a second
+reads as correct — this is exactly how such a gap propagates to a second
 endpoint and passed two reviews. Audit the **sibling's** correctness against the
 resource's intended gate; if the sibling is wrong, both are wrong. When a finding
 involves a resource served by multiple endpoints, set `related_partitions[]` and

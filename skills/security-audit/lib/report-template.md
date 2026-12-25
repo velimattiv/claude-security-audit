@@ -13,11 +13,11 @@ ordered by `evidence_class` — never by `attacked`.**
 
 The v2.5 report told its readers, in the executive summary:
 
-> *"The 182 CONFIRMED + deep-dive findings are the trustworthy spine of this
+> *"The CONFIRMED + deep-dive findings are the trustworthy spine of this
 > report."*
 
-Half of that spine was **9.6%** true and the other half **92.1%** true. Eight
-security engineers then triaged 255 HIGH+ findings and measured it:
+Half of that spine was **9.6%** true and the other half **92.1%** true. Security
+engineers then triaged 255 HIGH+ findings and measured it:
 
 | Population | n | precision |
 |---|---:|---:|
@@ -75,7 +75,7 @@ attention away from the true findings, which is what happened.
      When the gate is clean, replace this placeholder with the empty string.
      Do NOT soften or omit the banner: a report that reads as a clean bill while
      a CONFIRMED HIGH ages past its threshold is the exact artifact that made a
-     92-day exposure look like normal operation. -->
+     long exposure look like normal operation. -->
 
 - **Total findings:** {{n_total}}
   — CRITICAL {{n_critical}} · HIGH {{n_high}} · MEDIUM {{n_medium}} · LOW {{n_low}} · INFO {{n_info}}
@@ -112,7 +112,7 @@ the only property measured to correlate with truth.**
 | 5 | Annex — **Heuristic-inventory leads** | this skill's own reconcilers over an inventory a sub-agent wrote | 11.0% |
 
 Sections 1–3 are findings. Section 5 is a **lead list**: it is retained
-because it produces complete fix *surfaces* mechanically (one class's nine
+because it produces complete fix *surfaces* mechanically (one class's many
 distinct legs at exact line granularity, which no analyst enumerated), and
 discarded as a *severity* signal because 11% of it is true.
 
@@ -125,7 +125,7 @@ discarded as a *severity* signal because 11% of it is true.
 ### Top Risks
 
 <!-- Top Risks are drawn ONLY from Findings § A and § B. A heuristic-inventory
-     lead may not be a Top Risk: in the calibrated run, 53 of 73 HIGH+ rows
+     lead may not be a Top Risk: in one measured run, 53 of 73 HIGH+ rows
      from one such family ended CRITICAL while 72 of 73 were false, and they
      displaced real work at the top of the priority list.
 
@@ -133,10 +133,8 @@ discarded as a *severity* signal because 11% of it is true.
      covered by a ratified record in `profile.design_records` MUST carry the
      explicit rebuttal of that record, inline, with the record's path. Without
      one, print the narrow evidenced defect instead and drop the asymmetry
-     framing. The calibrated run made "The asymmetry IS the finding" its
-     Theme 4 while the project's own ratified record named the compensating
-     control and one policy arm was a tautology that could never deny — the
-     remediation would have added a call that cannot fire. That sentence is
+     framing. "The asymmetry IS the finding" is easily written while the project's own
+     ratified record names the compensating control. That sentence is
      precisely the one to distrust when a decision record exists. -->
 
 
@@ -284,13 +282,9 @@ mixed with claims that are.
      that reaches it is scrubbed and raises a CRITICAL finding against the
      SKILL (`phase-07-synthesis.md §7.10a`), not against the audited code. -->
 
-<!-- WHY the per-finding block separates the finding from the fix: the
-     calibrated run produced six findings on ONE Postgres-TLS defect. The
-     finding was right on all six; the fix was wrong on five. Five prescribed
-     a nine-site code change plus CA bundling; one prescribed a one-word
-     `?sslmode=verify-full` substitution and cited the driver source proving
-     it. The correct fix was in the minority, and the report merged the wrong
-     text into its priority list. Fix text is what gets executed. -->
+<!-- WHY the per-finding block separates finding and fix:
+     several findings can be right about ONE defect and disagree about the
+     fix, and the correct fix can be the one in the minority. Fix text is what gets executed. -->
 
 ---
 
@@ -326,11 +320,10 @@ the host category named in their `notes`.
         the accessor in `refutation_scope` — command and count. Without it the
         row does not print.
 
-     THE INCIDENT: a refutation true of ONE module — "the key never leaves the
-     module" — was generalised to a system property and printed here. Two call
-     sites hand a GitHub App signing key to a function that sets
-     `Authorization: Bearer ${pat}`. A real HIGH was filed under the one
-     heading readers are told to trust. A false positive costs a triager
+     EXAMPLE: "the key never leaves the module" can be true of the ONE module
+     that was read, while a caller of it passes the key on. Printed here as a
+     system property it files a real HIGH under the one heading readers are
+     told to trust. A false positive costs a triager
      minutes and is self-correcting; a wrong refutation stops them reading the
      code, and nothing downstream reopens it. -->
 
@@ -360,7 +353,7 @@ severity of their own.
 > mechanical rows in the calibrated run, 15 of 17 were restatements of a
 > deep-dive finding on the same line, and the family surfaced no unique
 > CRITICAL — so as a *severity* signal it is noise. But it enumerated one
-> credential-exfil class's **nine distinct legs at exact line granularity**,
+> class's **many distinct legs at exact line granularity**,
 > which no analyst did. Precision is the wrong metric for a rule whose product
 > is a surface rather than a conclusion. Read this annex when you are fixing
 > something in § A; do not read it as a queue.
@@ -493,10 +486,10 @@ Grouped by estimated effort (from each finding's `remediation_effort`).
      bar as a finding. The emitter MUST refuse to print the glob form. It
      prints instead:
 
-       ### Add `requireRegionScope` to 5 of 16 reconciliation handlers
+       ### Add `requireTenantScope` to 2 of 5 report handlers
        | Member | What the fix clamps | Evidence |
        |---|---|---|
-       | admin/reconciliation/adjust.post.ts:31 | `ledger.region_id` | schema:88 |
+       | admin/reports/adjust.post.ts:31 | `ledger.tenant_id` | schema:88 |
        | …                                      | …                  | …        |
        **Excluded (nothing to clamp):** <member> — <why>, cited.
 
@@ -505,11 +498,9 @@ Grouped by estimated effort (from each finding's `remediation_effort`).
      EXCLUDED EXPLICITLY with the reason — not silently dropped, and not
      silently included.
 
-     THE INCIDENT: the report advised "add `requireRegionScope` across
-     `admin/reconciliation/**`". 11 of the 16 handlers had NOTHING to clamp —
-     the pivotal table has no region column — so the change would either no-op
-     or deny every region admin. And the exemption list had one backwards: an
-     unclamped cross-region hard DELETE on a table that DOES carry the column.
+     EXAMPLE: "add `requireTenantScope` across `admin/reports/**`", where most
+     handlers read a table without a tenant column and have NOTHING to clamp.
+     The change would do nothing, or deny every tenant admin.
      A glob is not a plan; it is an untested claim about n files. -->
 
 ### Exploit-likely (fix first — EPSS ≥ 0.10 or CISA-KEV)

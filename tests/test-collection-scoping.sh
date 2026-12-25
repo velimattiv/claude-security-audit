@@ -4,13 +4,13 @@
 # Phase-1 partition coverage gate (lib/validate-partition-coverage.py).
 # CI-runnable, no Claude needed.
 #
-# The headline assertion is the handoff's acceptance test #1: the tree-bug
+# The headline assertion is the handoff's acceptance test #1: the list-bug
 # fixture — a faithful reproduction of the handler that passed a full v2.4 audit
 # with a clean bill — must produce a finding with NO operator hint about
 # traversal, sharing, or enumeration.
 #
 # Asserts:
-#   1. tree-bug is CAUGHT and PRECISE: C1 on both unscoped collections, C2 on the
+#   1. list-bug is CAUGHT and PRECISE: C1 on both unscoped collections, C2 on the
 #      decoration antipattern, C4 on the test that pins the bug, and ZERO
 #      findings on the correctly-scoped and genuinely-public endpoints.
 #   2. Findings carry the capability tags the Phase-7 severity gate needs.
@@ -41,16 +41,16 @@ bad() { printf "  FAIL: %s\n" "$*" >&2; fails=$((fails + 1)); }
 
 echo "=== Collection-scoping deterministic test ==="
 
-# --- 1. tree-bug: caught AND precise ----------------------------------------
-out="$($V $FIX/tree-bug/collections.json $FIX/tree-bug/profile.json \
-        --source-root $FIX/tree-bug/source-app --partition app \
+# --- 1. list-bug: caught AND precise ----------------------------------------
+out="$($V $FIX/list-bug/collections.json $FIX/list-bug/profile.json \
+        --source-root $FIX/list-bug/source-app --partition app \
         --out /tmp/cs-test.jsonl 2>&1)"
 rc=$?
-[ "$rc" -eq 1 ] && ok "tree-bug exits 1" || bad "tree-bug exit=$rc (want 1)"
+[ "$rc" -eq 1 ] && ok "list-bug exits 1" || bad "list-bug exit=$rc (want 1)"
 
 total=$(grep -c . /tmp/cs-test.jsonl)
-[ "$total" -eq 4 ] && ok "tree-bug exact finding count (4)" \
-  || bad "tree-bug count=$total (want 4)"
+[ "$total" -eq 4 ] && ok "list-bug exact finding count (4)" \
+  || bad "list-bug count=$total (want 4)"
 
 c1=$(grep -c 'validate-collection-scoping.py:C1' /tmp/cs-test.jsonl)
 [ "$c1" -eq 2 ] && ok "C1 fires on both unscoped collections" \
@@ -69,12 +69,12 @@ grep -q 'Authentication was used where per-row authorization was required' /tmp/
 
 # PRECISION: the correctly-scoped endpoint and the public catalogue must produce
 # nothing. A lens that flags these is a lens nobody keeps enabled.
-me=$(grep -c 'me/decks' /tmp/cs-test.jsonl)
-prod=$(grep -c 'products/index' /tmp/cs-test.jsonl)
+me=$(grep -c 'me/albums' /tmp/cs-test.jsonl)
+prod=$(grep -c 'products/list' /tmp/cs-test.jsonl)
 [ "$me" -eq 0 ]   && ok "zero FPs on the caller-bound collection" \
-  || bad "$me FP(s) on server/api/me/decks.get.ts"
+  || bad "$me FP(s) on src/me/albums.ts"
 [ "$prod" -eq 0 ] && ok "zero FPs on the public_resources catalogue" \
-  || bad "$prod FP(s) on server/api/products/index.get.ts"
+  || bad "$prod FP(s) on src/products/list.ts"
 
 # --- 2. capability tags feed the Phase-7 severity gate -----------------------
 if python3 - <<'EOF'
@@ -92,8 +92,8 @@ else bad "C1 findings missing knows:any_* postcondition"
 fi
 
 # --- 3. omitted collection trips the fail-closed coverage gate ---------------
-out="$($V $FIX/omitted/collections.json $FIX/tree-bug/profile.json \
-        --source-root $FIX/tree-bug/source-app --partition om 2>&1)"
+out="$($V $FIX/omitted/collections.json $FIX/list-bug/profile.json \
+        --source-root $FIX/list-bug/source-app --partition om 2>&1)"
 rc=$?
 [ "$rc" -eq 1 ] && ok "omitted exits 1" || bad "omitted exit=$rc (want 1)"
 echo "$out" | grep -q "UNACCOUNTED" \
@@ -118,11 +118,11 @@ c1l=$(grep -c 'validate-collection-scoping.py:C1' /tmp/cs-laundered.jsonl)
 tmp_inc=$(mktemp /tmp/coll-inc-XXXX.json)
 python3 - "$tmp_inc" <<'EOF'
 import json, sys
-d = json.load(open('tests/fixtures/collection-scoping/tree-bug/collections.json'))
+d = json.load(open('tests/fixtures/collection-scoping/list-bug/collections.json'))
 d['collections'] = [dict(d['collections'][2], coverage='incomplete')]  # the SCOPED one
 json.dump(d, open(sys.argv[1], 'w'))
 EOF
-out="$($V "$tmp_inc" $FIX/tree-bug/profile.json --partition inc 2>&1)"; rc=$?
+out="$($V "$tmp_inc" $FIX/list-bug/profile.json --partition inc 2>&1)"; rc=$?
 { [ "$rc" -eq 1 ] && echo "$out" | grep -q "coverage=incomplete"; } \
   && ok "coverage:incomplete fails the gate with no candidate set" \
   || bad "coverage:incomplete passed quietly (rc=$rc)"
@@ -132,20 +132,20 @@ rm -f "$tmp_inc"
 tmp_dec=$(mktemp /tmp/coll-dec-XXXX.json)
 python3 - "$tmp_dec" <<'EOF'
 import json, sys
-d = json.load(open('tests/fixtures/collection-scoping/tree-bug/collections.json'))
+d = json.load(open('tests/fixtures/collection-scoping/list-bug/collections.json'))
 row = dict(d['collections'][0], decorates_permission=False, decoration_fields=[])
 d['collections'] = [row]
-d['dismissed'] = [{"candidate": "server/api/decks/index.get.ts",
+d['dismissed'] = [{"candidate": "src/albums/recent.ts",
                    "reason": "out of scope for this assertion"},
-                  {"candidate": "server/api/me/decks.get.ts", "reason": "ditto"},
-                  {"candidate": "server/api/products/index.get.ts", "reason": "ditto"}]
+                  {"candidate": "src/me/albums.ts", "reason": "ditto"},
+                  {"candidate": "src/products/list.ts", "reason": "ditto"}]
 json.dump(d, open(sys.argv[1], 'w'))
 EOF
-$V "$tmp_dec" $FIX/tree-bug/profile.json --source-root $FIX/tree-bug/source-app \
+$V "$tmp_dec" $FIX/list-bug/profile.json --source-root $FIX/list-bug/source-app \
    --partition dec --out /tmp/cs-dec.jsonl --quiet
 grep -q 'Permission-shaped field' /tmp/cs-dec.jsonl \
   && ok "C2b catches decoration the inventory denies" \
-  || bad "C2b did not fire on a handler with canWrite and no filter"
+  || bad "C2b did not fire on a handler with canEdit and no filter"
 rm -f "$tmp_dec"
 
 # --- 4d. R1-F2: a MIS-CITED scope_evidence predicate is refused --------------
@@ -194,18 +194,18 @@ rm -f "$tmp_fab"
 tmp_cit=$(mktemp /tmp/coll-cit-XXXX.json)
 python3 - "$tmp_cit" <<'EOF'
 import json, sys
-d = json.load(open('tests/fixtures/collection-scoping/tree-bug/collections.json'))
-row = dict(d['collections'][2])                     # me-decks: correctly scoped
+d = json.load(open('tests/fixtures/collection-scoping/list-bug/collections.json'))
+row = dict(d['collections'][2])                     # me-albums: correctly scoped
 row['scope_evidence'] = dict(row['scope_evidence'],
-                             predicate="eq(decks.ownerId, ctx.principal.id)")
+                             predicate="eq(albums.ownerId, ctx.principal.id)")
 d['collections'] = [row]
 d['dismissed'] = [{"candidate": f, "reason": "out of scope for this assertion"}
-                  for f in ("server/api/content/tree.get.ts",
-                            "server/api/decks/index.get.ts",
-                            "server/api/products/index.get.ts")]
+                  for f in ("src/albums/list.ts",
+                            "src/albums/recent.ts",
+                            "src/products/list.ts")]
 json.dump(d, open(sys.argv[1], 'w'))
 EOF
-$V "$tmp_cit" $FIX/tree-bug/profile.json --source-root $FIX/tree-bug/source-app \
+$V "$tmp_cit" $FIX/list-bug/profile.json --source-root $FIX/list-bug/source-app \
    --partition cit --out /tmp/cs-cit.jsonl --quiet
 if python3 - <<'EOF'
 import json
@@ -227,7 +227,7 @@ m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
 # matching scored both as caller-bound and silently suppressed C1.
 assert not m.predicate_binds_caller("eq(scheme.name, 'x')"), "'me.' substring FP"
 assert not m.predicate_binds_caller("eq(oracle.status,'live')"), "'acl' substring FP"
-assert m.predicate_binds_caller("eq(decks.ownerId, session.user.id)")
+assert m.predicate_binds_caller("eq(albums.ownerId, session.user.id)")
 assert m.predicate_binds_caller("where(userId = req.user.id)")
 EOF
 then ok "caller tokens match on token boundaries, not substrings"
@@ -252,21 +252,21 @@ case "$tmp_mongo" in /tmp/mongo-*|"${TMPDIR%/}"/mongo-*) rm -rf "$tmp_mongo" ;; 
 # lines above the query, so "session" leaked in and the bug passed CLEAN again.
 tmp_pw=$(mktemp -d "${TMPDIR:-/tmp}/pw-XXXXXX")
 mkdir -p "$tmp_pw/server/api"
-cat > "$tmp_pw/server/api/decks.get.ts" <<'EOF'
+cat > "$tmp_pw/server/api/albums.get.ts" <<'EOF'
 export default defineEventHandler(async (event) => {
-  const session = await requireRole(event, 'reader')
-  const rows = await db.select().from(decks)
-    .where(and(eq(decks.scope, 'user'), isNull(decks.deletedAt)))
+  const session = await requireRole(event, 'member')
+  const rows = await db.select().from(albums)
+    .where(eq(albums.kind, 'private'))
   return { data: rows }
 })
 EOF
 cat > "$tmp_pw/collections.json" <<'EOF'
-{"schema_version":1,"collections":[{"id":"c1","handler_file":"server/api/decks.get.ts","line":3,
- "entity":"Deck","returns":"collection","row_scope":"caller_bound",
- "scope_evidence":{"file":"server/api/decks.get.ts","line":4,"predicate":"eq(decks.scope, 'user')"},
- "endpoint_gate":"requireRole reader","coverage":"complete"}],"dismissed":[]}
+{"schema_version":1,"collections":[{"id":"c1","handler_file":"server/api/albums.get.ts","line":3,
+ "entity":"Album","returns":"collection","row_scope":"caller_bound",
+ "scope_evidence":{"file":"server/api/albums.get.ts","line":4,"predicate":"eq(albums.kind, 'private')"},
+ "endpoint_gate":"requireRole member","coverage":"complete"}],"dismissed":[]}
 EOF
-out="$($V "$tmp_pw/collections.json" $FIX/tree-bug/profile.json --source-root "$tmp_pw" \
+out="$($V "$tmp_pw/collections.json" $FIX/list-bug/profile.json --source-root "$tmp_pw" \
         --partition pw 2>&1)"; rc=$?
 { [ "$rc" -eq 1 ] && echo "$out" | grep -q "C1"; } \
   && ok "an auth gate above the query does not count as row scoping" \
@@ -280,7 +280,7 @@ s = importlib.util.spec_from_file_location('vc','skills/security-audit/lib/valid
 m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
 # Token-exact matching without camelCase splitting scored all four as NOT
 # caller-bound, flagging correctly-scoped handlers as unscoped.
-for p in ("eq(decks.owner, authUserId)", "eq(d.o, currentUserId)",
+for p in ("eq(albums.owner, authUserId)", "eq(d.o, currentUserId)",
           "eq(d.o, viewerId)", "eq(d.o, callerId)"):
     assert m.predicate_binds_caller(p), p
 # ...without reopening the substring fail-open.
@@ -320,8 +320,8 @@ else bad "catch-all detection is still a spelling allowlist"
 fi
 
 # --- 4k. R2-F8: a failed coverage gate is stamped INTO the artifact ---------
-$V $FIX/omitted/collections.json $FIX/tree-bug/profile.json \
-   --source-root $FIX/tree-bug/source-app --partition om \
+$V $FIX/omitted/collections.json $FIX/list-bug/profile.json \
+   --source-root $FIX/list-bug/source-app --partition om \
    --out /tmp/cs-gate.jsonl --quiet
 [ -f /tmp/cs-gate.jsonl.incomplete ] \
   && ok "a failed coverage gate leaves an .incomplete sidecar" \
@@ -335,13 +335,13 @@ if python3 - <<'EOF'
 import importlib.util
 s = importlib.util.spec_from_file_location('vc','skills/security-audit/lib/validate-collection-scoping.py')
 m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
-chain = ["const rows = await db.select().from(decks)",
-         "  .where(and(eq(decks.userId, session.user.id), isNull(decks.deletedAt)))"]
+chain = ["const rows = await db.select().from(albums)",
+         "  .where(and(eq(albums.userId, session.user.id), isNull(albums.deletedAt)))"]
 assert m.predicate_binds_caller(m._statement_at(chain, 0)), "chain continuation truncated"
 # ...and the auth gate ABOVE the query still cannot leak in.
-leak = ["  const session = await requireRole(event, 'reader')",
-        "  const rows = await db.select().from(decks)",
-        "    .where(and(eq(decks.scope, 'user'), isNull(decks.deletedAt)))"]
+leak = ["  const session = await requireRole(event, 'member')",
+        "  const rows = await db.select().from(albums)",
+        "    .where(eq(albums.kind, 'private'))"]
 assert not m.predicate_binds_caller(m._statement_at(leak, 1)), "auth gate leaked"
 EOF
 then ok "method-chain predicate read forward; auth gate above still excluded"
@@ -357,8 +357,8 @@ m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
 for p in ("eq(c.callerName,'x')", "eq(c.callerPhoneNumber,'x')",
           "eq(s.sessionType,'live')", "eq(s.sessionRegionId, 3)"):
     assert not m.predicate_binds_caller(p), p
-for p in ("eq(decks.ownerId, session.user.id)", "eq(d.o, viewerId)",
-          "eq(d.o, callerId)", "eq(decks.owner, authUserId)"):
+for p in ("eq(albums.ownerId, session.user.id)", "eq(d.o, viewerId)",
+          "eq(d.o, callerId)", "eq(albums.owner, authUserId)"):
     assert m.predicate_binds_caller(p), p
 EOF
 then ok "generic caller words require an adjacent identity token"
@@ -379,10 +379,10 @@ else bad "_NEXT_HANDLER_RE misses a common handler declaration"
 fi
 
 # --- 4o. R3-F6: a passing run clears a stale .incomplete sidecar ------------
-$V $FIX/omitted/collections.json $FIX/tree-bug/profile.json \
-   --source-root $FIX/tree-bug/source-app --partition om --out /tmp/cs-side.jsonl --quiet
-$V $FIX/tree-bug/collections.json $FIX/tree-bug/profile.json \
-   --source-root $FIX/tree-bug/source-app --partition ok --out /tmp/cs-side.jsonl --quiet
+$V $FIX/omitted/collections.json $FIX/list-bug/profile.json \
+   --source-root $FIX/list-bug/source-app --partition om --out /tmp/cs-side.jsonl --quiet
+$V $FIX/list-bug/collections.json $FIX/list-bug/profile.json \
+   --source-root $FIX/list-bug/source-app --partition ok --out /tmp/cs-side.jsonl --quiet
 [ ! -f /tmp/cs-side.jsonl.incomplete ] \
   && ok "a later passing run clears the stale .incomplete sidecar" \
   || bad "stale .incomplete sidecar survives a clean run"
@@ -423,18 +423,18 @@ for p in ("row.subject === jwt", "row.author === principal", "row.actor === clai
 for p in ("eq(c.callerName,'x')", "eq(s.sessionType,'live')",
           "eq(c.callerPhoneNumber,'x')", "eq(s.sessionRegionId, 3)"):
     assert not m.predicate_binds_caller(p), p
-for p in ("eq(d.o, viewerId)", "eq(d.o, callerId)", "eq(decks.owner, authUserId)",
-          "eq(decks.ownerId, session.user.id)"):
+for p in ("eq(d.o, viewerId)", "eq(d.o, callerId)", "eq(albums.owner, authUserId)",
+          "eq(albums.ownerId, session.user.id)"):
     assert m.predicate_binds_caller(p), p
 
 # R4-F3: a comma-continued SECOND declarator must not be absorbed into the
 # statement being scored (it leaked session.user.id from unrelated code).
-comma = ["const rows = db.select().from(decks).where(eq(decks.scope,'user'))",
+comma = ["const rows = db.select().from(albums).where(eq(albums.kind,'private'))",
          "  , unused = session.user.id;"]
 assert not m.predicate_binds_caller(m._statement_at(comma, 0)), "comma leak"
 # ...while a genuine method-chain continuation is still read.
-chain = ["const rows = await db.select().from(decks)",
-         "  .where(and(eq(decks.userId, session.user.id), isNull(decks.deletedAt)))"]
+chain = ["const rows = await db.select().from(albums)",
+         "  .where(and(eq(albums.userId, session.user.id), isNull(albums.deletedAt)))"]
 assert m.predicate_binds_caller(m._statement_at(chain, 0)), "chain truncated"
 EOF
 then ok "R4 vectors: indented helper, standalone generic word, comma declarator"
@@ -450,10 +450,10 @@ m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
 # R5-F1: the identifier-component split strips quotes, so a literal enum value
 # scored as a real identifier — the founding `scope = 'user'` bug wearing a
 # different literal. A quoted value can never bind the caller.
-for p in ("eq(decks.scope, 'session')", 'eq(decks.status, "viewer")',
-          "eq(d.role,'principal')", "eq(decks.scope,'user')", "eq(x, `caller`)"):
+for p in ("eq(albums.kind, 'session')", 'eq(albums.status, "viewer")',
+          "eq(d.role,'principal')", "eq(albums.kind,'private')", "eq(x, `caller`)"):
     assert not m.predicate_binds_caller(p), p
-for p in ("eq(decks.ownerId, session.user.id)", "row.author === principal",
+for p in ("eq(albums.ownerId, session.user.id)", "row.author === principal",
           "eq(d.o, viewerId)", "where(userId = req.user.id)"):
     assert m.predicate_binds_caller(p), p
 
@@ -478,11 +478,11 @@ m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
 # A naive `'[^']*'` pairs a prose apostrophe with the next unrelated quote and
 # blanks a genuine caller reference in between (false positive on safe code).
 assert m.predicate_binds_caller("eq(a,'x') it's real eq(b, viewerId)")
-assert m.predicate_binds_caller("eq(decks.ownerId, session.user.id) // don't scope")
+assert m.predicate_binds_caller("eq(albums.ownerId, session.user.id) // don't scope")
 assert m.predicate_binds_caller(r"eq(x, 'it's') eq(b, viewerId)")
 # ...while a literal still never binds the caller.
-assert not m.predicate_binds_caller("eq(decks.scope, 'session')")
-assert not m.predicate_binds_caller("eq(decks.scope,'user')")
+assert not m.predicate_binds_caller("eq(albums.kind, 'session')")
+assert not m.predicate_binds_caller("eq(albums.kind,'private')")
 
 # A decorated indented member is a handler boundary even with no self
 # (@action / @api_view are real DRF idioms). R7 narrowed this from a bare
@@ -505,10 +505,10 @@ m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
 
 # R7-F1: a trailing comment must blank to end of LINE. Blanking to end of string
 # erased the .where() two lines below in a fluent chain.
-chain = ["const rows = await db.select().from(decks) // active connection",
-         "  .where(and(eq(decks.userId, session.user.id), isNull(decks.deletedAt)))"]
+chain = ["const rows = await db.select().from(albums) // active connection",
+         "  .where(and(eq(albums.userId, session.user.id), isNull(albums.deletedAt)))"]
 assert m.predicate_binds_caller(m._statement_at(chain, 0)), "comment ate the chain"
-assert not m.predicate_binds_caller("eq(decks.scope, 'session')")
+assert not m.predicate_binds_caller("eq(albums.kind, 'session')")
 
 # R7-F2: only handler-REGISTERING decorators bound C2b. A bare @\w+ matched
 # @property / @Input() inside the current handler and truncated the window.
@@ -540,15 +540,15 @@ m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
 
 TABLE = [
     ("A", "const ownerClause = sql`EXISTS (SELECT 1 FROM cou_owner co WHERE "
-          "co.teammate_id = NULLIF(current_setting('app.user_teammate_id', true), "
+          "co.member_id = NULLIF(current_setting('app.user_member_id', true), "
           "'')::uuid)`", True),
-    ("B", "const rows = await tx.execute(sql`SELECT * FROM t WHERE teammate_id = "
-          "${session.teammateId}`)", True),
-    ("C", "db.select().from(project).where(eq(project.teammateId, session.teammateId))", True),
-    ("D", "db.select().from(decks).where(eq(decks.scope, 'session'))", False),
+    ("B", "const rows = await tx.execute(sql`SELECT * FROM t WHERE member_id = "
+          "${session.memberId}`)", True),
+    ("C", "db.select().from(project).where(eq(project.memberId, session.memberId))", True),
+    ("D", "db.select().from(albums).where(eq(albums.kind, 'session'))", False),
     ("E", "throw new Error(`session expired`)", False),
     ("F", "sql`SELECT * FROM posts WHERE status = 'published'`", False),
-    ("G", "sql`path <@ current_setting('app.user_org_path')::ltree`", True),
+    ("G", "sql`path <@ current_setting('app.user_unit_path')::ltree`", True),
 ]
 for name, src, want in TABLE:
     got = m.predicate_binds_caller(src)
@@ -579,7 +579,7 @@ assert m.predicate_binds_caller("sql`a = ${sql`${session.userId}`}`")
 assert not m.predicate_binds_caller("sql`SELECT * FROM d WHERE scope = 'session'`")
 assert not m.predicate_binds_caller("sql`SELECT * FROM d WHERE role = 'viewer'`")
 # ...and an untagged template is data whatever it says.
-assert not m.predicate_binds_caller("`eq(decks.ownerId, session.user.id)`")
+assert not m.predicate_binds_caller("`eq(albums.ownerId, session.user.id)`")
 assert not m.predicate_binds_caller("eq(x, `caller`)")
 # A KEYWORD before the backtick is not a tag. `return`/`throw`/`case` end in an
 # identifier character, so without the keyword check a message template would be
@@ -634,11 +634,11 @@ import importlib.util
 s = importlib.util.spec_from_file_location('vc','skills/security-audit/lib/validate-collection-scoping.py')
 m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
 meta = {"owner_cols": ["ownerId"], "pii_cols": ["email"]}
-earned = m.postconditions_for("Deck", meta, "tree", True)
-assert earned == ["knows:any_deck_id", "reads:any_deck_metadata",
-                  "knows:any_deck_path", "reads:any_deck_pii"], earned
-unearned = m.postconditions_for("Deck", meta, "tree", False)
-assert unearned == ["reads:own_deck_metadata"], unearned
+earned = m.postconditions_for("Album", meta, "tree", True)
+assert earned == ["knows:any_album_id", "reads:any_album_metadata",
+                  "knows:any_album_path", "reads:any_album_pii"], earned
+unearned = m.postconditions_for("Album", meta, "tree", False)
+assert unearned == ["reads:own_album_metadata"], unearned
 # Non-empty: lib/capability-lexicon.md §5 requires it for collection_scope, and
 # `own` cannot escalate a neighbour — containment flows any -> narrower only.
 assert unearned and not any("any_" in c for c in unearned)
@@ -652,23 +652,23 @@ fi
 tmp_cap=$(mktemp /tmp/coll-cap-XXXX.json)
 python3 - "$tmp_cap" <<'EOF'
 import json, sys
-d = json.load(open('tests/fixtures/collection-scoping/tree-bug/collections.json'))
+d = json.load(open('tests/fixtures/collection-scoping/list-bug/collections.json'))
 row = dict(d['collections'][2], entity="User",      # User has pii_cols=['email']
-           decorates_permission=True, decoration_fields=["canWrite"],
+           decorates_permission=True, decoration_fields=["canEdit"],
            filters_after_decoration=False)
 unk = dict(d['collections'][1], id="unknown-scope", row_scope="unknown")
 d['collections'] = [row, unk]
 d['dismissed'] = [{"candidate": f, "reason": "out of scope for this assertion"}
-                  for f in ("server/api/content/tree.get.ts",
-                            "server/api/products/index.get.ts")]
+                  for f in ("src/albums/list.ts",
+                            "src/products/list.ts")]
 json.dump(d, open(sys.argv[1], 'w'))
 EOF
-$V "$tmp_cap" $FIX/tree-bug/profile.json --source-root $FIX/tree-bug/source-app \
+$V "$tmp_cap" $FIX/list-bug/profile.json --source-root $FIX/list-bug/source-app \
    --partition cap --out /tmp/cs-cap.jsonl --quiet
 if python3 - <<'EOF'
 import json
 rows = [json.loads(l) for l in open('/tmp/cs-cap.jsonl') if l.strip()]
-scoped = [r for r in rows if r['file'].endswith('me/decks.get.ts')]
+scoped = [r for r in rows if r['file'].endswith('me/albums.ts')]
 assert scoped, "the C2 decoration finding disappeared"
 for r in scoped:
     assert r['postconditions'] == ["reads:own_user_metadata"], r['postconditions']
@@ -676,7 +676,7 @@ for r in scoped:
 # it (downgraded), but "we could not tell" must not grant knows:any_* — a
 # POSSIBLE guess that escalates its neighbours to CRITICAL is the exact failure
 # this gate exists for.
-unk = [r for r in rows if r['file'].endswith('decks/index.get.ts')]
+unk = [r for r in rows if r['file'].endswith('albums/recent.ts')]
 assert unk, "C1 stopped firing on row_scope=unknown"
 for r in unk:
     assert not any(c.startswith(("knows:any_", "reads:any_")) for c in r['postconditions']), \
@@ -704,7 +704,7 @@ out="$($P tests/fixtures/partition-coverage/partitions.json \
 rc=$?
 [ "$rc" -eq 1 ] && ok "unmatched directory fails Phase 1" \
   || bad "partition coverage exit=$rc (want 1)"
-echo "$out" | grep -q "server/api/content/tree.get.ts" \
+echo "$out" | grep -q "server/api/orders.ts" \
   && ok "names the unpartitioned handler" || bad "unmatched file not named"
 echo "$out" | grep -q "DEEP-DIVE CUT LINE" \
   && ok "reports the deep-dive cut line" || bad "cut line not reported"

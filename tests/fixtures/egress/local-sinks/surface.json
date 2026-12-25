@@ -7,13 +7,13 @@
   "flags_summary": {},
   "surfaces": [
     {
-      "id": "report:cron:nightly-rollup",
+      "id": "report:cron:nightly-report",
       "partition": "reports",
       "category": "scheduler",
       "method": null,
       "path": "cron:0 3 * * *",
-      "registration_file": "server/workers/nightly-rollup.ts",
-      "handler_file": "server/workers/nightly-rollup.ts",
+      "registration_file": "server/workers/nightly-report.ts",
+      "handler_file": "server/workers/nightly-report.ts",
       "line_range": [1, 120],
       "handler_hash": null,
       "auth_required": true,

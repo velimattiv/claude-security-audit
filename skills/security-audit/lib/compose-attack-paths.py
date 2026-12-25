@@ -4,18 +4,16 @@ compose-attack-paths.py — Phase-7 severity gate (v2.6).
 
 WHY THIS EXISTS
 ---------------
-2026-03-15 audit, finding M6, confidence CONFIRMED, filed MEDIUM:
+An audit files finding M6, confidence CONFIRMED, as MEDIUM:
 
-    "...build-output bypasses that if the deck UUID is known.
-     Combined with H1, an attacker can identify published decks and
-     access output directly."
+    "...this route skips the check if the album id is known.
+     Combined with H1, an attacker can find published albums and
+     open them directly."
 
-H1 — "GET /api/decks returns ALL decks (including private) to any authenticated
-reader — enables enumeration" — was a **HIGH in the same document**, supplying
-exactly the capability M6's mitigation ("if the UUID is known") assumed nobody
-had. M6 stayed unremediated for 96 days, was downgraded to LOW at the next
-baseline, and the sibling endpoint was affirmatively described as
-"well-defended (INFO)". Total exposure >= 103 days.
+H1, "the list returns ALL albums (including private) to any signed-in reader",
+is a **HIGH in the same document**, supplying exactly the capability M6's
+mitigation ("if the id is known") assumes nobody has. M6 then stays open for
+months, and is downgraded to LOW at the next baseline.
 
 Chain DETECTION was not the failure. The chain was written down, in prose, by a
 human, in the finding's own description. Chain ARITHMETIC was the failure:
@@ -41,7 +39,7 @@ RULES (each maps to an observed real-world failure)
      multi-hop chains propagate.                                        (M6/H1)
   R2 PROSE-REFERENCES-CHAIN   A finding whose text says "combined with X" and
      names another finding must be >= that finding's severity. Five lines of
-     regex that ALONE would have escalated M6 in March.
+     regex that ALONE would have escalated M6.
   R3 CROWN-JEWEL-REACHED      Any path from an UNPRIVILEGED persona that reaches
      a crown-jewel capability is CRITICAL — but only for the findings that
      actually CONTRIBUTE to reaching it (backward slice), not every finding that
@@ -64,14 +62,12 @@ RULES (each maps to an observed real-world failure)
 LIFECYCLE GATES (R1-R4 fix the rating; these force the action)
   L1 AGE          A CONFIRMED HIGH/CRITICAL older than --max-age-days with no
      linked fix commit and no unexpired acceptance FAILS the run. This is the
-     gate that closes the 96-day hole.
+     gate that closes that hole.
   L2 ACCEPTANCE   HIGH+ cannot be closed as `accepted` without a named owner AND
      an expiry date; an expired acceptance is not an acceptance.
   L3 CLOSURE      `verified` requires a regression test id. `fixed` without one
-     is reported: in the historical case the fix shipped with no denial test and
-     a sibling test mocked the very gate it should have pinned, so "fixed" was
-     never mechanically proven — which is why the class recurred on a different
-     endpoint.
+     is reported: a fix without a denial test is not
+     mechanically proven, and the class can come back on a different endpoint.
 
 Usage:
   python3 compose-attack-paths.py <findings.jsonl ...> \
@@ -103,8 +99,8 @@ from pathlib import Path
 # v2.6: `lstrip("./")` takes a CHARACTER SET, not a prefix — so `.output/x`
 # became `output/x`, `./.env` became `env`, and any path whose first component
 # starts with a dot was silently rewritten into a different path. Shipped in
-# v2.5; together with the missing ignore-file support it produced 64 phantom
-# coverage failures that masked 7 real credential gaps and 129 real collection
+# v2.5; together with the missing ignore-file support it produced many phantom
+# coverage failures that masked several real credential gaps and many real collection
 # gaps. Fail-closed gates failing in the NOISY direction is the specific way a
 # fail-closed gate stops being trusted.
 #
@@ -212,15 +208,13 @@ def _l1_eligible(f):
 #         case was a MEDIUM whose mitigation ("only if the UUID is known") was
 #         discharged by a HIGH in the same document. Cap R3 at one rung and that
 #         finding becomes HIGH, which is exactly the rating that let it rot for
-#         96 days. Capping the composer kills the thesis.
+#         months. Capping the composer kills the thesis.
 #
 # So R3 stays uncapped and is gated on EVIDENCE instead. The measured defect it
-# has to answer for: a dev-mode finding asserted LOW and computed CRITICAL on a
-# genuine chain, whose `isDemoCapableEnv` allowlists only {local, sandbox} with
-# a fail-closed `unknown` default — structurally unreachable in dev, staging and
-# production. The analyst who rated it LOW already knew that. The information
-# existed and had no channel to reach the composer. `deployment_reachability` is
-# that channel.
+# has to answer for: a finding asserted LOW, in code that only runs in a
+# development mode, computed CRITICAL on a genuine chain. The analyst who rated it
+# LOW already knew that. The information existed and had no channel to reach the
+# composer. `deployment_reachability` is that channel.
 #
 # These constants ARE the contract: `--print-contract` prints them, and
 # tests/test-attack-paths.sh diffs that output against the fenced
@@ -327,7 +321,7 @@ def in_capability_graph(f):
     """Wave 2b.3 — an annexed row is a LEG of another finding, not a finding.
 
     It contributes no severity of its own, so it must not mint capabilities
-    either: 47% of the calibrated run's 1120 capability tags were minted by the
+    either: 47% of the calibrated run's capability tags were minted by the
     C-rules with no evidence check, and 53 of 73 HIGH+ C-rule findings ended
     CRITICAL while 72 of 73 were false. Excluding annexed rows removes that
     escalation path at its source rather than by threshold tuning.
@@ -349,11 +343,9 @@ _VERB_SYNONYMS = {
     "escalate": "escalates", "privesc": "escalates", "elevate": "escalates",
     "impersonate": "impersonates", "bypass": "bypasses",
     "authenticate": "authenticates", "auth": "authenticates",
-    # v2.6 (story 4.4): availability / integrity verbs. The calibrated run
-    # missed a HIGH whose entire attack path had no confidentiality component —
-    # an uncapped provisioning call mints enough rows to displace every real one
-    # from a downstream fixed-size scan, producing an estate-wide silent
-    # attribution stop. `normcap` passes unknown verbs through and `satisfies`
+    # v2.6 (story 4.4): availability / integrity verbs. Some attack
+    # paths have no confidentiality component: unlimited creation of records can push
+    # the real ones out of a job that reads only the first page. `normcap` passes unknown verbs through and `satisfies`
     # is exact-match, so such a capability composes fine once written in
     # canonical form — but WITHOUT these entries the synonyms silently fail to
     # normalise and the chain breaks at the join. A capability that joins
@@ -369,7 +361,7 @@ _SCOPES = ("any", "own", "other", "cross_tenant", "self")
 
 
 def normcap(s):
-    """`Reads: Any-Deck Content` -> `reads:any_deck_content`."""
+    """`Reads: Any-Album Content` -> `reads:any_album_content`."""
     if not s:
         return ""
     t = str(s).strip().lower().replace("-", "_")
@@ -465,7 +457,7 @@ def load_findings(paths, quiet=False):
             raw = p.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        for ln, line in enumerate(raw.splitlines(), 1):
+        for ln, line in enumerate(raw.split("\n"), 1):
             line = line.strip()
             if not line:
                 continue
@@ -823,13 +815,13 @@ def governance_checks(findings, baseline, changed_files, now, run_id,
                      f.get("file"), f.get("line"),
                      remediation_effort="trivial")
 
-        # --- L1: age gate. The 96-day hole.
+        # --- L1: age gate. A finding left open.
         #
         # v2.6: keyed on evidence_class, NOT on confidence. v2.5 required
         # `confidence == "CONFIRMED"`, and a calibrated run showed CONFIRMED was
         # 9.6% true while unlabelled (agent_judgement) findings were 92.1% true —
         # because only phase-06 ever set the label. So the gate that exists to
-        # stop a real finding rotting for 96 days fired on the least reliable
+        # stop a real finding rotting for months fired on the least reliable
         # population and skipped the most reliable one. Excluding only
         # heuristic_inventory keeps the gate off the noisy mechanical families
         # while pointing it at the findings it was written for.
@@ -850,9 +842,8 @@ def governance_checks(findings, baseline, changed_files, now, run_id,
                          f"{first_seen.date()} ({age} days, threshold "
                          f"{max_age_days}) with no `lifecycle.fix_commit` and no "
                          "unexpired `accepted` record naming an owner. Detection "
-                         "was never the bottleneck in the incident this gate exists "
-                         "for — the finding was surfaced twice, correctly, and lost "
-                         "in triage. Either fix it, or accept it explicitly with an "
+                         "is rarely the bottleneck: findings are lost between triage "
+                         "and the fix. Either fix it, or accept it explicitly with an "
                          "owner and an expiry date.",
                          f.get("file"), f.get("line"),
                          remediation_effort="small")
@@ -882,10 +873,8 @@ def governance_checks(findings, baseline, changed_files, now, run_id,
                  f"Finding {f.get('id')} marked verified with no regression test",
                  f"`{f.get('id')}` claims lifecycle state `verified` but records no "
                  "`verified_by_test`. Verification means a test that FAILS against "
-                 "the vulnerable code. In the incident this gate exists for, the "
-                 "fix shipped with no status-code-asserting denial test and a "
-                 "sibling test mocked the very gate it should have pinned — so "
-                 "'fixed' was never mechanically proven and the class recurred on a "
+                 "the vulnerable code. A fix without such a test "
+                 "is not mechanically proven, and the class can come back on a "
                  "different endpoint.",
                  f.get("file"), f.get("line"), remediation_effort="small")
         elif lc.get("state") == "fixed" and not lc.get("verified_by_test"):
@@ -1217,7 +1206,7 @@ def main():
     # --- v2.6 story 1.3 (composer half): capability provenance --------------
     #
     # A capability tag used to be an anonymous string. 47% of the calibrated
-    # run's 1120 tags were minted by validate-collection-scoping.py, which
+    # run's tags were minted by validate-collection-scoping.py, which
     # synthesised `knows:any_<entity>_id`, `reads:any_<entity>_metadata` and
     # `reads:any_<entity>_pii` from the entity name and the profile's pii_cols
     # with NO check that the collection was actually unscoped — and 72 of the 73
@@ -1254,9 +1243,9 @@ def main():
     # A mechanical row with no judgement twin is the ONLY thing that saw its
     # area. Of the 17 true mechanical findings in the calibrated run, 15 were
     # restatements of a deep-dive finding on the same line — but the rules also
-    # enumerated a credential-exfil class's nine distinct legs at exact line
+    # enumerated a class's many distinct legs at exact line
     # granularity, which no agent did. Deleting them trades a mechanical
-    # guarantee for an agent's diligence, and 34 missed defects say that trade
+    # guarantee for an agent's diligence, and the defects that run missed say that trade
     # is bad. So orphans surface, explicitly labelled and capped out of the
     # headline band by the report (§7.2b), rather than being dropped.
     # A DANGLING `annexed_to` is the dangerous case. §7.2's id-dedup runs before
@@ -1374,8 +1363,8 @@ def main():
             # v2.6: stamped whenever a composition rule fired, not only when the
             # severity moved. "Every finding computed CRITICAL names the
             # composition rule that made it so" — an unexplained CRITICAL is
-            # what made the calibrated run hard to triage, and 13 of 15 findings
-            # in one cluster arrived CRITICAL with 8 of them asserted LOW/INFO.
+            # what made the calibrated run hard to triage, and most findings of
+            # one cluster arrived CRITICAL with many of them asserted LOW/INFO.
             if rules_fired[i]:
                 g["escalation_rules"] = sorted(rules_fired[i])
             if i in suppressed:

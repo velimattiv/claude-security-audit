@@ -15,7 +15,7 @@ the artifact and security contracts are identical on both.
    `phase-NN.done` marker, `findings.json`, `findings.sarif`, and
    `coverage-gaps.json`. [manifest.yaml](manifest.yaml) lists them.
 2. **Results** in the output directory (default `docs/security-audit-output/`,
-   see [lib/output-routing.md](lib/output-routing.md)): the report, the fix list,
+   see [lib/output-routing.md](lib/output-routing.md)): the report, its details, the fix list,
    SARIF, and the baseline that makes the next audit cheap.
 
 A report without the working files is invalid: nothing could be checked, compared

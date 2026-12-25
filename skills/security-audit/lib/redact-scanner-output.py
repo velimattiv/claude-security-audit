@@ -527,13 +527,10 @@ def main(argv=None):
     # only files it has any business rewriting are artifacts the audit itself
     # produced.
     #
-    # This exists because of a real incident during the v2.6.0 cleanup: a
-    # remediation pass aimed at audit outputs also rewrote SOURCE copies of a
-    # project, replacing localhost dev connection strings that trufflehog had
-    # reported as `Raw` values. Those were not credentials, the edit was not
-    # wanted, and it had to be restored from git. An in-place scrubber pointed
-    # at the wrong directory is a destructive tool, and "I passed the right path
-    # last time" is not a control.
+    # A clean-up aimed at the audit's own files can also reach the project's SOURCE and
+    # rewrite harmless values there. A tool that edits in place and is pointed at the
+    # wrong folder is destructive, and "I passed the right path last time" is not a
+    # control.
     if not args.check and not args.allow_any_path:
         stray = [f for f in files if not _is_audit_owned(f, args.output_dir)]
         if stray:

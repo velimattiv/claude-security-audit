@@ -103,8 +103,8 @@ def capability_errors(lineno: int, finding: dict, require_cats: set[str]) -> lis
         errs.append(
             f"line {lineno}: category `{finding.get('category')}` requires a "
             "non-empty `postconditions` — state what the attacker gains "
-            "(e.g. [\"knows:any_deck_id\"]); see lib/capability-lexicon.md")
-    # `<verb>:<scope>_<object>` (knows:any_deck_id, role:reader) OR a bare
+            "(e.g. [\"knows:any_album_id\"]); see lib/capability-lexicon.md")
+    # `<verb>:<scope>_<object>` (knows:any_album_id, role:reader) OR a bare
     # state token (authenticated, verified) — personas hold the bare form. The
     # check exists to reject free prose ("attacker knows the UUID"), which joins
     # nothing and silently breaks the chain, not to police style.
@@ -167,12 +167,9 @@ def evidence_discipline_errors(lineno: int, finding: dict,
     errs = []
 
     # --- Sibling sweep (story 3.1). The single highest-value check here.
-    # Of 34 defects an eight-engineer triage found and the audit missed, the
-    # majority were the second, third and fourth site of a defect the audit
-    # correctly found ONCE: 10 postgres() call sites filed as "all four",
-    # 25 RLS bypass clauses filed as 1 policy, 7 plain-HTTP downgrades filed
-    # as 1. Each of those counts is a one-line grep. A mechanical sweep does
-    # not get bored at nine; both the tool and eight engineers did.
+    # Most defects that a measured run missed were the second, third or fourth
+    # site of a defect the audit correctly found ONCE. Each of those counts is a
+    # one-line grep, and a mechanical sweep does not get bored.
     if _sev(finding) in _HIGH_PLUS:
         if "sibling_sites" not in finding:
             errs.append(
@@ -190,9 +187,8 @@ def evidence_discipline_errors(lineno: int, finding: dict,
                 "with no pattern is an omission, not a claim")
 
     # --- Refutation scoping (story 3.2). The most dangerous class measured.
-    # A refutation true of ONE module was generalised to a system property and
-    # buried a live HIGH: two call sites handed a signing key to a function that
-    # set `Authorization: Bearer`. A false positive costs a triager minutes and
+    # A refutation true of ONE module, generalised to a system property, buries a
+    # live HIGH: the module may never send the key, while its caller does. A false positive costs a triager minutes and
     # self-corrects; a wrong refutation stops them reading the code, and nothing
     # downstream reopens it.
     if finding.get("attacked") == "refuted" and not finding.get("refutation_scope"):
@@ -202,8 +198,7 @@ def evidence_discipline_errors(lineno: int, finding: dict,
             "depth). A refutation may only be scoped to what was read")
 
     # --- Fix confidence (story 3.3).
-    # Six findings on one Postgres-TLS defect: the FINDING was right on all six,
-    # the FIX was wrong on five. Fix text is what gets executed, and it currently
+    # Several findings can be right about one defect and disagree about the FIX. Fix text is what gets executed, and it currently
     # inherits the finding's confidence for free.
     fc = finding.get("fix_confidence")
     if finding.get("suggested_fix") and not fc:
@@ -214,7 +209,7 @@ def evidence_discipline_errors(lineno: int, finding: dict,
     elif fc == "verified" and not _CITE_RE.search(str(finding.get("suggested_fix") or "")):
         # `verified` is the only value that buys anything downstream (§7.4b lets
         # it win a fix-contradiction), so it is the one that must be earned. In
-        # the measured case the CORRECT fix of six was the only one citing driver
+        # one case the CORRECT fix of several was the only one citing the driver's
         # source; an unearned `verified` hands the win to the wrong text.
         errs.append(
             f"line {lineno}: `fix_confidence: verified` requires a cited "

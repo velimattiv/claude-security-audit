@@ -27,8 +27,8 @@ It is MIT licensed, runs locally, and uploads nothing unless you ask.
 
 > **How good is it?** On five small benchmark applications a development version found 8%
 > more labelled flaws than the same model with a plain prompt, at seven times the cost and
-> with a much longer list. This version, on one more application, found 32 of 33 flaws where
-> the plain prompt found 28, for $4.74 against $0.61. It has not run on a large codebase yet. [docs/BENCHMARKS.md](docs/BENCHMARKS.md) has the numbers, good and bad. For one
+> with a much longer list. v3.0.0, on one more application, found 32 of 33 flaws where
+> the plain prompt found 28, for $4.74 against $0.61. [docs/BENCHMARKS.md](docs/BENCHMARKS.md) has the numbers, good and bad. For one
 > small application, once, a plain prompt may be all you need.
 
 **GitHub Copilot CLI** is supported on a best-effort basis: the installer and
@@ -36,23 +36,27 @@ instructions are tested, the quality of its audits is not.
 
 ## Version
 
-- **v3.0.0** (current) — **Root causes first, and cheap enough to run often.** New
+- **v3.0.1** (current) — **What a first large audit taught.** Checked ratings must be backed
+  by what limits the attack, folders are no longer skipped when an area names them, the
+  report is short with the details in a second file, and the project's `.gitignore` is left
+  alone. See the [CHANGELOG](CHANGELOG.md#301--2026-12-25).
+- **v3.0.0** — **Root causes first, and cheap enough to run often.** New
   `update`, `diff` and `fix-check` modes. Scripts now plan, merge, compare and
   report. Models are chosen per role. Raw scanner output no longer reaches
   the SARIF file. See the [CHANGELOG](CHANGELOG.md#300--2026-12-25) and the
   [plan](docs/EPIC-v3-lean-audit.md).
 - **v2.6.1** — **Credential containment.** Through v2.6.0 the audit
   copied gitleaks' verbatim `region.snippet.text` into `findings.sarif` and then
-  into a tracked `<output_dir>`, committing live secrets that the audited repo
-  had correctly kept out of git. Two enforcers now stand between a scanner and a
+  into a tracked `<output_dir>`, so live secrets that a repo had correctly kept out
+  of git could end up committed. Two enforcers now stand between a scanner and a
   deliverable: a structural strip at Phase 4 ingest that removes SARIF snippets
   from every scanner run and scrubs the markdown review artifacts alongside
   them, and a fail-closed gate before every write that catches values pasted
   into analyst prose. See [lib/secret-redaction.md](skills/security-audit/lib/secret-redaction.md).
 - **v2.6.0** — **Calibrated severity.** The first release measured
-  against ground truth: eight security engineers triaged all 263 HIGH-or-above
+  against ground truth: security engineers triaged the HIGH-or-above
   findings from a v2.5.0 full-mode run against the real code (255 verdicts), and
-  recorded 34 defects the audit missed. The headline result was that the audit's
+  recorded what the audit had missed. The headline result was that the audit's
   own confidence marker was **anti-correlated with truth** — `CONFIRMED` findings
   were 9.6% true, unlabelled ones 92.1% — because only one phase ever set the
   label, so it recorded *which phase emitted the row* rather than trustworthiness.
@@ -62,23 +66,23 @@ instructions are tested, the quality of its audits is not.
     and can no longer inherit the "scanners are mechanical ground truth" rule.
   - *Mechanical rules enumerate, they do not conclude.* The R/C families were 60%
     of HIGH+ findings and 15% of the true ones, and surfaced no unique CRITICAL —
-    but they did enumerate one defect class's nine legs at exact line
+    but they did enumerate the separate sites of one defect class at exact line
     granularity. They are now **annexed** to the judgement finding they restate,
     carrying its fix surface and no severity of their own.
   - *The composer stops escalating blind.* R3 chain escalation stays uncapped —
     that is the point of v2.5 — but is suppressed when a load-bearing member is
     `structurally_unreachable` **with a cited line**, and every suppression is
     printed rather than silently applied.
-  - *Findings must enumerate their siblings.* The majority of the 34 misses were
+  - *Findings must enumerate their siblings.* The majority of the misses were
     the second, third and fourth site of a defect found once. `sibling_sites: []`
     is now a claim backed by the pattern that was run, not a silent omission.
-  - Plus the precision repairs behind those numbers: tagged-template-aware
-    predicate scoring, layer-typed egress joins, and three shipped
-    silent-corruption bugs whose combined effect was 64 phantom coverage failures
-    masking 136 real gaps. See [docs/EPIC-v2.6-calibrated-severity.md](docs/EPIC-v2.6-calibrated-severity.md).
-- **v2.5.0** — **Sufficiency & severity arithmetic.** Two gaps, both
-  from a real audit that returned a clean bill for an endpoint disclosing every
-  user's private data to any authenticated caller:
+  - Plus the precision repairs behind those numbers: tagged-template-aware predicate
+    scoring, layer-typed egress joins, and three shipped silent-corruption bugs
+    whose combined effect was dozens of phantom coverage failures that hid the real
+    gaps. See
+    [docs/EPIC-v2.6-calibrated-severity.md](docs/EPIC-v2.6-calibrated-severity.md).
+- **v2.5.0** — **Sufficiency & severity arithmetic.** Two gaps that
+  let a list endpoint pass when it checks the login but not whose rows it returns:
   - *Gate presence ≠ gate sufficiency.* A new **collection-scoping** category
     (cat-12) + `phase-02-collections.json` inventory + deterministic
     reconciliation (`lib/validate-collection-scoping.py`, rules C1–C5, fail-closed
@@ -165,13 +169,20 @@ instructions are tested, the quality of its audits is not.
 | Read across areas for access control, ownership, injection and lists (large projects) | Sonnet agents, high effort |
 | Read the riskiest functions again, and settle what was unclear (large projects) | Opus agents |
 | Check scanner hits and close gaps | the lead session |
-| Sort every finding under its root cause, and rate the causes | an Opus agent |
+| Sort every finding under its root cause, and rate the causes | an Opus agent; several, and one that joins doubles, above 400 findings |
 | Prove or disprove the findings of serious root causes, and the rest on request | Sonnet agents, high effort |
 | Merge, compare with the last audit, rate, report, save the baseline | script |
 
-**Cost.** The first full audit of a 235,000-line application (excluding tests) took
-32 agents, about 35 minutes and about $67 at list prices. That is one
-measurement. The skill prints an estimate before it starts. An update reviews only
+**Cost of a full audit,** very roughly, without tests in the line count:
+
+| Project | Lines of code | Cost at list price | Time |
+|---|---|---|---|
+| Small | up to 12,000 | $3 to $10 | 10 to 20 minutes |
+| Middle | about 40,000 | $30 to $80 | about half an hour |
+| Large | 100,000 to 250,000 | $60 to $200 | about an hour |
+
+The middle row is an estimate, the others come from a few runs. The skill prints its own
+estimate before it starts. An update reviews only
 changed areas and `diff` uses one or two agents, so they should cost far less. That is not
 measured yet.
 
@@ -180,7 +191,7 @@ measured yet.
 Clone a tagged release, then install the complete bundle for your harness:
 
 ```bash
-git clone --depth 1 --branch v3.0.0 \
+git clone --depth 1 --branch v3.0.1 \
   https://github.com/velimattiv/claude-security-audit.git ~/Code/claude-security-audit
 bash ~/Code/claude-security-audit/scripts/install-skill.sh --harness claude
 # or:
@@ -193,7 +204,7 @@ Claude installs to `.claude/skills/security-audit`; Copilot installs to
 `COPILOT_HOME` and otherwise use `~/.copilot/skills/security-audit`.
 
 ```bash
-git clone --depth 1 --branch v3.0.0 \
+git clone --depth 1 --branch v3.0.1 \
   https://github.com/velimattiv/claude-security-audit.git /tmp/csa
 bash /tmp/csa/scripts/install-skill.sh --harness copilot --scope project \
   --project-root "$PWD"
@@ -237,7 +248,7 @@ git clone <your-target-repo> /workspace/target
 copilot login
 
 # Install the skill at user-level inside the container
-git clone --depth 1 --branch v3.0.0 \
+git clone --depth 1 --branch v3.0.1 \
   https://github.com/velimattiv/claude-security-audit.git ~/Code/csa
 bash ~/Code/csa/scripts/install-skill.sh --harness copilot
 
@@ -340,7 +351,8 @@ permission for shell tools unless you deliberately configure broader
 permissions; use the isolated-container deployment for unattended runs.
 
 Deliverables land in the output directory (default
-`docs/security-audit-output/`): the human `security-audit-report.md`,
+`docs/security-audit-output/`): the short `security-audit-report.md`,
+`security-audit-details.md` with every finding,
 `findings.json`, `findings.sarif`, and the pruned
 `security-audit-baseline.json`. On first run the skill asks where to write
 them (or pass `output: <dir>`); the choice is remembered for later runs. See `skills/security-audit/lib/output-routing.md`.
@@ -355,10 +367,10 @@ yet. There is no example for Copilot.
 ## Runtime state
 
 The skill writes its working state under `.claude-audit/` at the project
-root. Add `.claude-audit/` to the project's `.gitignore` (the skill will
-offer to do this on first run). The baseline is stored in
+root. It has git ignore that folder through `.git/info/exclude`, on your computer only,
+and does not touch the project's `.gitignore`. The baseline is stored in
 two places: the pruned `docs/security-audit-output/security-audit-baseline.json`
-(checked in) and the full `.claude-audit/baseline.json` (gitignored).
+(checked in) and the full `.claude-audit/baseline.json` (not in git).
 
 ## Troubleshooting
 

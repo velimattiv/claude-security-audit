@@ -36,7 +36,7 @@
 #              implementation escalated bystanders; the backward slice does not.
 #   ratchet    MEDIUM -> LOW with no reason FAILS; MEDIUM -> LOW WITH a recorded
 #              fix_commit reason PASSES; a vanished HIGH is itself a finding. (R4)
-#   lifecycle  96-day-old CONFIRMED HIGH with no fix and no acceptance FAILS;
+#   lifecycle  months-old CONFIRMED HIGH with no fix and no acceptance FAILS;
 #              the same finding with an owned, unexpired acceptance does not.
 #                                                                   (L1/L2/L3)
 #   clean      Real findings that chain to nothing must exit 0.
@@ -50,7 +50,7 @@ LIB="skills/security-audit/lib"
 C="python3 $LIB/compose-attack-paths.py"
 FIX="tests/fixtures/attack-paths"
 NOW="2026-07-25T00:00:00Z"
-PROFILE="tests/fixtures/collection-scoping/tree-bug/profile.json"
+PROFILE="tests/fixtures/collection-scoping/list-bug/profile.json"
 fails=0
 ok() { printf "  ok: %s\n" "$*"; }
 bad() { printf "  FAIL: %s\n" "$*" >&2; fails=$((fails + 1)); }
@@ -65,14 +65,14 @@ rc=$?
 echo "$out" | grep -q "app:idor:0002: MEDIUM -> CRITICAL" \
   && ok "the chained MEDIUM escalates to CRITICAL" \
   || bad "chained MEDIUM not escalated to CRITICAL"
-echo "$out" | grep -q "CROWN JEWELS REACHED: reads:any_deck_content" \
+echo "$out" | grep -q "CROWN JEWELS REACHED: reads:any_album_content" \
   && ok "crown jewel reached from an unprivileged persona" \
   || bad "crown jewel not detected"
 
 # UNCAPPED (v2.6): §7.4 caps CONTEXT-SIGNAL adjustment at ±1 rung; R3 chain
 # composition is a different mechanism and is not capped. The founding case was
 # a MEDIUM whose mitigation was discharged by a HIGH in the same document —
-# cap R3 at one rung and it becomes HIGH, the rating that let it rot 96 days.
+# cap R3 at one rung and it becomes HIGH, the rating that let it rot for months.
 echo "$out" | grep -q "app:secret_sprawl:0004: LOW -> CRITICAL" \
   && ok "R3 is uncapped: a contributing LOW goes straight to CRITICAL (3 rungs)" \
   || bad "LOW -> CRITICAL did not fire — the §7.4 ±1 cap has leaked into R3"
@@ -88,7 +88,7 @@ assert rows['app:idor:0002']['severity_computed'] == 'CRITICAL'
 assert rows['app:idor:0002']['severity_history'][-1]['reason_kind'] == 'chain_escalation'
 # v2.6: every finding computed CRITICAL names the composition rule that made it
 # so. An unexplained CRITICAL is what made the calibrated run hard to triage —
-# one cluster arrived with 13 of 15 CRITICAL, eight of them asserted LOW/INFO.
+# one cluster arrived with most CRITICAL, many of them asserted LOW/INFO.
 for fid in ('app:idor:0002', 'app:secret_sprawl:0004', 'app:collection_scope:0001'):
     r = rows[fid]
     assert r['severity_computed'] == 'CRITICAL', fid
@@ -129,7 +129,7 @@ echo "$out" | grep -q "disappeared_unexplained" \
   && ok "a vanished HIGH is itself a finding" || bad "disappeared HIGH not flagged"
 
 # A disappeared finding whose file changed is explained, not flagged.
-printf 'server/api/s/[shortId]/verify.get.ts\n' > /tmp/ap-changed.txt
+printf 'src/exports/unlock.ts\n' > /tmp/ap-changed.txt
 out="$($C $FIX/ratchet/findings.jsonl --baseline $FIX/ratchet/baseline.json \
         --changed-files /tmp/ap-changed.txt --run-id run-2026-07-25 --now "$NOW" 2>&1)"
 echo "$out" | grep -q "disappeared_unexplained" \
@@ -188,7 +188,7 @@ r['line'] = 41                # an import was added above the handler
 with open(sys.argv[1], 'w') as f:
     f.write(json.dumps(r) + "\n")
 EOF
-printf 'server/api/decks/[id]/build-output.get.ts\nserver/api/assets/proxy.get.ts\nserver/api/s/[shortId]/verify.get.ts\n' > "$tmp_ch"
+printf 'src/albums/zip.ts\nsrc/gateway/previews.ts\nsrc/exports/unlock.ts\n' > "$tmp_ch"
 out="$($C "$tmp_drift" --baseline $FIX/ratchet/baseline.json --changed-files "$tmp_ch" \
         --run-id run-2026-07-25 --now "$NOW" 2>&1)"; rc=$?
 { [ "$rc" -eq 1 ] && echo "$out" | grep -q "Unjustified severity downgrade"; } \
@@ -201,7 +201,7 @@ echo "$out" | grep -q "explained only at file granularity" \
   || bad "bare-path --changed-files silently explains a vanished HIGH"
 
 # With a line RANGE that does not cover the finding, it is not explained at all.
-printf 'server/api/s/[shortId]/verify.get.ts:900-910\n' > "$tmp_ch"
+printf 'src/exports/unlock.ts:900-910\n' > "$tmp_ch"
 out="$($C $FIX/ratchet/findings.jsonl --baseline $FIX/ratchet/baseline.json \
         --changed-files "$tmp_ch" --run-id run-2026-07-25 --now "$NOW" 2>&1)"
 echo "$out" | grep -q "disappeared_unexplained" \
@@ -217,21 +217,21 @@ tmp_b=$(mktemp /tmp/ap-b-XXXX.json); tmp_f=$(mktemp /tmp/ap-f-XXXX.jsonl)
 python3 - "$tmp_b" "$tmp_f" <<'EOF'
 import json, sys
 base = {"schema_version":2,"audit_id":"b","skill_version":"2.4.0","git_head":"x",
- "created_at":"2026-03-15T00:00:00Z","repo_topology":{},"partition_manifest":[],
+ "created_at":"2026-02-01T00:00:00Z","repo_topology":{},"partition_manifest":[],
  "surface":[],"keystone_files":[],"config":{},"scanner_versions":{},
  "methodology_coverage":{},"ignored":[],
  "findings_carryover":[{"fingerprint":"ffffffffffff",
-   "title":"Unscoped collection returns other users decks","severity":"HIGH",
+   "title":"Unscoped collection returns other users albums","severity":"HIGH",
    "confidence":"CONFIRMED","file":"r.ts","line":100,"cwe":"CWE-1220",
-   "category":"collection_scope","first_seen_at":"2026-03-15T00:00:00Z"}]}
+   "category":"collection_scope","first_seen_at":"2026-02-01T00:00:00Z"}]}
 json.dump(base, open(sys.argv[1],'w'))
 def mk(i,line,title):
     return {"id":f"a:collection_scope:{i:04d}","severity":"LOW","confidence":"CONFIRMED",
       "category":"collection_scope","partition":"a","file":"r.ts","line":line,
       "cwe":"CWE-1220","owasp_ids":["A01:2025"],"title":title,"description":"d",
       "sources":[{"kind":"grep"}],"preconditions":[],"postconditions":["knows:any_x_id"]}
-rows=[mk(1,110,"Totally different problem about decks collection"),   # decoy FIRST
-      mk(2,101,"Unscoped collection returns other users decks")]      # true continuation
+rows=[mk(1,110,"Totally different problem about albums collection"),   # decoy FIRST
+      mk(2,101,"Unscoped collection returns other users albums")]      # true continuation
 with open(sys.argv[2],'w') as f:
     for r in rows: f.write(json.dumps(r)+"\n")
 EOF
@@ -248,8 +248,7 @@ rm -f "$tmp_b" "$tmp_f"
 
 # --- 4d. v2.6 escalation matrix: R3 is gated on EVIDENCE, not on a cap -------
 # The defect: a finding asserted LOW and computed CRITICAL on a genuine chain,
-# for a dev-mode path whose isDemoCapableEnv allowlists {local, sandbox} with a
-# fail-closed `unknown` default. The analyst who rated it LOW already knew that;
+# for code that runs only in a local development mode. The analyst who rated it LOW already knew that;
 # the information had no channel to reach the composer. deployment_reachability
 # is that channel — and it only counts when it is cited.
 
@@ -297,7 +296,7 @@ ids = {e['id'] for e in s['suppressed_escalations']}
 assert ids == {'app:auth:0001', 'app:idor:0002', 'app:secret_sprawl:0004'}, ids
 e = [x for x in s['suppressed_escalations'] if x['id'] == 'app:idor:0002'][0]
 assert e['would_have_been'] == 'CRITICAL' and e['blocked_by'] == 'app:auth:0001'
-assert 'isDemoCapableEnv' in e['evidence'], "the blocking cite is not carried"
+assert 'DEMO_LOGIN' in e['evidence'], "the blocking cite is not carried"
 EOF
 then ok "unreachable: escalation_suppressed_by + cite reach the finding and the summary"
 else bad "unreachable: suppression provenance not recorded"
@@ -367,7 +366,7 @@ sys.exit(0 if not s['suppressed_escalations'] else 1)" \
 # --- 4e. Wave 2b: the annex ---------------------------------------------------
 # Of the 17 TRUE mechanical findings in the calibrated run, 15 were restatements
 # of a deep-dive finding on the same line, and the rules surfaced no unique
-# CRITICAL. But they enumerated a credential-exfil class's nine legs at exact
+# CRITICAL. But they enumerated one class's many legs at exact
 # line granularity, which no agent did. So: re-cast, don't delete.
 out="$($C $FIX/annex/findings.jsonl --profile "$PROFILE" --now "$NOW" \
         --rewrite /tmp/ap-annex.jsonl --json-summary /tmp/ap-annex.json 2>&1)"; rc=$?
@@ -398,7 +397,7 @@ prov = s['heuristic_minted_capabilities']
 assert 'knows:any_report_id' in prov
 assert prov['knows:any_report_id']['rule_families'] == ['validate-collection-scoping:C1']
 # The annexed row left the graph, so its jewel tag is not even in provenance.
-assert 'reads:any_deck_content' not in prov
+assert 'reads:any_album_content' not in prov
 EOF
 then ok "annex: annexed row carries no computed severity; summary splits annex/orphan"
 else bad "annex: rewrite or summary regression"

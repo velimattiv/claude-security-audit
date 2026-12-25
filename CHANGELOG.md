@@ -5,6 +5,53 @@ and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [3.0.1] — 2026-12-25
+
+What the first full audit of a large application taught. Only what helps every project
+went in.
+
+### Added
+
+- **Ratings must be earned.** For every rating of medium or above that it confirms, the
+  checking agent lists what limits the attack, with file, line and quote, or says where it looked. A
+  script checks that and sends back what is missing. It changes ratings, and never removes a finding.
+- **Root causes that appear twice are joined** before they are proved, when more than 400
+  findings had to be sorted by several agents. The worst rating stays, and every finding.
+- `github-settings.py` reads the branch rules, environments and workflow permissions that
+  GitHub enforces, read-only and with your own `gh` sign-in, for every agent's brief.
+- `security-audit-details.md`. The report itself is now short: what to decide, open
+  questions and gaps. The single findings moved to the details.
+- The merge records which agents found each finding (`found_by`).
+
+### Changed
+
+- **The project's `.gitignore` is not touched any more.** The working files are kept out
+  of git through `.git/info/exclude`. Lines that earlier versions added can stay.
+- An accepted risk is filed all the same, with a note on what it was accepted for: a
+  sandbox with invented data says nothing about production.
+- The cost estimate includes the leading session, and prices readers higher.
+- Agents that judge every list query start only with `inventory.py split --judge-lists`.
+  Everyone else's reviewers get the list of queries instead.
+- Examples in documents, prompts and tests are generic.
+
+### Fixed
+
+- **Folders such as `fixtures/` or `build/` were skipped even when an area named them.**
+  A full-depth area that names the folder now wins, and the plan and the report
+  list every folder nobody read.
+- **The search for list queries missed most of them.** It opened files that look like route
+  handlers only, knew raw SQL only in capitals and with short column lists, and in Python
+  only a variable called `session`. Now it reads all server code. When it still seems to
+  miss how a project reads its data, the report says so.
+- Leads from mechanical checks carried a severity in their raw file, several for one place.
+- A finding that its reviewer called possible stayed an open question after the checking
+  agent had confirmed it. Now it is a finding.
+- A reviewer could mark its own finding as checked, and the checking agent then skipped it.
+- One odd value in an agent's file, such as an empty description, could stop the merge.
+- A finding with a rare line separator (U+2028) in its text was lost without a word.
+- An area without specialists whose reading failed was not read again by the next update.
+- Agents added by hand were not told to leave other agents' findings unread.
+
 ## [3.0.0] — 2026-12-25
 
 Root causes first, and cheap enough to run often. Tested on small benchmark applications
@@ -111,13 +158,11 @@ only: it has not run on a large codebase yet. [docs/BENCHMARKS.md](docs/BENCHMAR
 
 **The audit stops writing credentials into the repository it audits.**
 
-A v2.6.0 full-mode run committed a live GitHub token — plus an Azure AD client
-secret, a second one from a different `.env`, and an RSA private key — into the
-audited project's git history. None of that material was ever in version
-control before the audit: it lived in gitignored scratch paths, exactly where it
-belonged. `git log --all -S<token>` returned the audit's own SARIF files and
-nothing else. **The skill read the credentials from outside version control and
-wrote them inside it.**
+Through v2.6.0, a full-mode run could copy live credentials into the audited project's
+git history. A secret that lives in a gitignored file, exactly where it belongs, was
+found by a scanner, copied into the audit's own SARIF file, and committed with the
+report. **The skill read credentials from outside version control and wrote them
+inside it.**
 
 ### The chain
 
@@ -142,12 +187,11 @@ Two details about how it *stayed*, which shaped the fix more than the chain did:
 - **`workflow.md §1` gitignored `.claude-audit/` and never `<output_dir>`.** The
   protection sat on the scratch directory and was absent from the one whose
   entire purpose is to be committed.
-- **The skill had no concept that its own output was secret-bearing.** A later
-  run's gitleaks flagged its predecessor's `findings.sarif`; the hits were
+- **The skill had no concept that its own output was secret-bearing.** When a
+  later run's gitleaks flags its predecessor's `findings.sarif`, the hits are easily
   triaged away as prior-artifact noise, because a security report is *expected*
-  to look full of secrets. The dismissal confirmed itself. It happened twice,
-  and a human's `git rm --cached` + `.gitignore` fix in between removed the file
-  from `HEAD` while leaving the blob and the live token reachable in history.
+  to look full of secrets. `git rm --cached` plus a `.gitignore` line does not help
+  either: it removes the file from `HEAD` and leaves the blob reachable in history.
 
 ### Added
 
@@ -245,8 +289,7 @@ jq's error fallback, so a missing `config.json` wrote jq's error message into
 `phase-07-gate-fired.marker` that blocks phase completion until the finding
 exists; the three new gate artifacts were mandated by step files but absent from
 `manifest.yaml`; and `redact-scanner-output.py --output-dir` now computes
-`self_leak_candidates[]` so §4.4c is an artifact rather than a judgement call
-that has already been made wrongly twice.
+`self_leak_candidates[]` so §4.4c is an artifact rather than a judgement call.
 
 `scripts/validate-install-pins.sh` now also checks the `# → X.Y.Z` verification
 comments in the install docs, not only `--branch v` lines. It found
@@ -263,11 +306,9 @@ A second review round found one more fail-open and added a guard:
 - **The redactor will no longer rewrite files outside the audit's own
   directories.** In redact mode it refuses anything not under `.claude-audit/`
   or the resolved `<output_dir>` unless `--allow-any-path` is passed; `--check`
-  stays read-only and unguarded. This is not hypothetical: during the v2.6.0
-  cleanup a remediation pass aimed at audit outputs also rewrote *source* copies
-  of a project, replacing localhost dev connection strings that trufflehog had
-  reported as `Raw` values. They were not credentials and it had to be restored
-  from git. An in-place scrubber pointed at the wrong directory is a destructive
+  stays read-only and unguarded. A pass aimed at audit
+  outputs could otherwise also rewrite *source* files that happen to hold a value
+  a scanner reported. An in-place scrubber pointed at the wrong directory is a destructive
   tool, and "I passed the right path last time" is not a control.
 - **CodeQL surfaced a dead policy constant and a permissions weakness.**
   `_AUDIT_OWNED` was left defined but unread when the scope guard was rewritten
@@ -280,9 +321,8 @@ A second review round found one more fail-open and added a guard:
   since the content being written is the redacted document, but the alert
   pointed at a real weakness next to it.)
 - **§4.4c now requires stating the matched length before claiming a leak.** A
-  short match is often a prefix a document quotes deliberately. On the incident
-  that motivated this release, an 11-character prefix in a planning note was
-  reported as the full token, turning a tidy-up into a rotation emergency. Write
+  short match is often a prefix a document quotes deliberately. Reporting
+  such a prefix as the full token turns a tidy-up into a rotation emergency. Write
   what the length supports.
 
 ### Note for existing users
@@ -300,10 +340,10 @@ them as noise.
 
 ## [2.6.0] — 2026-07-31
 
-**Calibrated severity.** The first release measured against ground truth. Eight
-security engineers triaged all 263 HIGH-or-above findings from a v2.5.0
-full-mode run against the real code — 255 verdicts — and recorded 34 defects the
-audit missed. An adversarial reviewer then attacked the remediation plan built
+**Calibrated severity.** The first release measured against ground truth.
+Security engineers triaged the HIGH-or-above findings from a v2.5.0
+full-mode run against the real code — 255 verdicts — and recorded what the
+audit had missed. An adversarial reviewer then attacked the remediation plan built
 from the triage. See `docs/EPIC-v2.6-calibrated-severity.md`.
 
 The headline result: **the audit's own confidence marker was anti-correlated
@@ -316,13 +356,13 @@ trust it. A reader following the report's own advice to "read the confidence
 bands" was sent to the 9.6% pile first and the 92.1% pile last.
 
 Two numbers frame the rest. The category deep-dive agents ran at **96.6%** true
-(98.9% excluding unresolvable duplicate cycles), with four categories at 100% —
+(98.9% excluding unresolvable duplicate cycles), with several categories at 100% —
 that part of the pipeline works and is untouched here. The two mechanical rule
 families were **19.8%** and **1.4%** true, together 60% of all HIGH+ findings and
 15% of the true ones.
 
-> Denominators: 255 is *verdicts*, not the 263 HIGH+ findings — 8 were never
-> triaged — so these are precision-over-triaged. 51 unresolvable duplicate cycles
+> Denominators: 255 is *verdicts*, and a few HIGH+ findings were never
+> triaged, so these are precision-over-triaged. 51 unresolvable duplicate cycles
 > count as not-true, making every rate a lower bound.
 
 ### The invariant this release restores
@@ -376,8 +416,8 @@ composer landed. Nobody re-checked it.
   block — suppression is now the dangerous direction, so it is made loud.
 - **Mechanical findings become an annex** (Wave 2b). Of the 17 true mechanical
   findings, **15 were restatements of a deep-dive finding on the same line**, and
-  the families surfaced **no unique CRITICAL** — but they *did* enumerate one
-  credential-exfil class's **nine distinct legs at exact line granularity**,
+  the families surfaced **no unique CRITICAL** — but they *did* enumerate the
+  **separate sites of one defect class at exact line granularity**,
   which no agent did. So rows now attach to the judgement finding they restate as
   a fix-surface annex, carry no severity of their own, and are excluded from the
   capability graph. **Orphan annexes** — no judgement twin — still surface as an
@@ -387,40 +427,36 @@ composer landed. Nobody re-checked it.
 - **Sibling sweep** (story 3.1). Every HIGH+ finding must derive its defect's
   shape as a pattern, run it repo-wide, and report the full site list — or state
   that the cited site is the only one. `sibling_sites: []` is a **claim** and
-  must carry the `sibling_pattern` that backs it. The majority of the 34 missed
-  defects were the second, third and fourth site of a defect found once: 10
-  `postgres()` call sites filed as "all four", **25 RLS bypass clauses across 10
-  migrations filed as one policy**, 10 mutable action tags filed as 4, 7
-  plain-HTTP downgrades filed as 1. Each is a one-line grep.
+  must carry the `sibling_pattern` that backs it. The majority of the missed
+  defects were the second, third and fourth site of a defect found once. Finding
+  the rest is usually a one-line grep.
 - **Refutation discipline** (story 3.2). `refutation_scope` is required, and a
   "What is sound" row backed by a single module may not make a system-level
   assertion. Where a finding alleges *credential X reaches sink Y*, a refutation
   from reading X's producer requires a **caller enumeration of the accessor**
-  first. In the calibrated run exactly that shape — true of one module,
-  generalised to a system property — buried a live HIGH in which two call sites
-  handed a GitHub App signing key to a function that set `Authorization: Bearer`.
+  first. For example, *"the password hash never leaves the module"* can be true of
+  one module and false of the system, when a caller elsewhere writes it to a log.
   **A wrong refutation is more dangerous than a false positive:** the false
   positive costs a triager minutes and self-corrects; the wrong refutation stops
   them reading the code and nothing downstream reopens it.
 - **Fix-contradiction check** (story 3.3, §7.4b). Two findings on one defect
   whose `suggested_fix` texts disagree are flagged rather than both shipped.
-  Never resolved by majority, severity or recency — in the measured case the
-  correct fix was **1 of 6** and the only one citing driver source, so every one
+  Never resolved by majority, severity or recency — the correct
+  fix can be the single one that cites the library's source, and then every one
   of those heuristics picks the wrong text. This withholds the **fix**, never the
   **finding**: findings still ship at full computed severity with the fix line
   replaced by a `WITHHELD` notice.
 - **`--require-evidence-discipline`** (`lib/validate-findings.py`) — the Wave-3
   obligations enforced mechanically rather than as methodology prose, plus
-  `tests/test-evidence-discipline.sh` and a CI step. The calibrated run found the
-  audit's headline defect class, across five of five themes, was
-  *control-versus-prose gaps*; an obligation living only in a step file is that
-  same defect, committed by the tool built to detect it.
+  `tests/test-evidence-discipline.sh` and a CI step. An
+  obligation living only in a step file is a control that exists in prose only,
+  which is a defect class this tool is built to detect.
 - **`scripts/calibration-report.py`** — joins a run's findings to a triage
   verdict file and emits measured true-positive rates by `rule_family`,
   `evidence_class` and `attacked`. Handles duplicate resolution, unresolvable
   cycles, and untriaged rows (excluded from the denominator, reported as
   coverage, so a run cannot improve its number by triaging less). Makes the next
-  calibration a command rather than eight engineers.
+  calibration a command rather than weeks of work.
 - **Standing calibration control** (`manifest.yaml`). Per-family measured
   precision, seeded from this triage. A family measured below 0.50 on n≥30 is
   **barred from the headline band**; unmeasured families are admitted but marked
@@ -428,16 +464,15 @@ composer landed. Nobody re-checked it.
   barred hardest. Gating uses the with-cycles lower bound — gating on the
   flattering number is the failure this release exists to fix.
 - **Availability/integrity lens** (`steps/deepdive/lens-availability-integrity.md`)
-  — attack paths with no confidentiality component. The calibrated run missed a
-  HIGH where uncapped provisioning displaces every real row from a downstream
-  fixed-size scan, causing an estate-wide silent attribution stop.
-- **Local-filesystem exfil** as an egress modality. A repo-steerable state
-  directory made a hook write a live access token into an attacker's working
-  tree; with no network call, no egress rule could see it.
+  — attack paths with no confidentiality component. For example,
+  uploads without a limit fill a disk, and a nightly backup silently stops.
+- **Local-filesystem exfil** as an egress modality. For example,
+  a report saved in a shared temporary folder that other users can read; with no
+  network call, no egress rule could see it.
 - **New rule C6** — the cited predicate is not at the cited line — split out from
   C5, which keeps the access-control claim. Different claims with different
-  follow-ups: 9 of 14 sampled C-rule false positives fired on the miscitation
-  branch against handlers whose predicate was genuinely present two frames up the
+  follow-ups: most sampled C-rule false positives fired on the miscitation
+  branch against handlers whose predicate was genuinely present further up the
   call stack.
 
 ### Fixed
@@ -446,19 +481,19 @@ composer landed. Nobody re-checked it.
   A backtick sat in the same delimiter set as `'` and `"`, so the entire body of a
   tagged template — including its `${…}` interpolations — was blanked, and
   `predicate_binds_caller()` derived both its token list and its `components`
-  from the blanked text. Fatal on any drizzle/Kysely codebase, where the caller
-  predicate lives inside a tagged template by construction. **72 of 73** HIGH+
+  from the blanked text. Fatal on any codebase whose query builder puts the caller
+  predicate inside a tagged template. **72 of 73** HIGH+
   C-rule findings were false because of it. Compounding it, `_CALLER_TOKENS` had
   no entry for the Postgres RLS-GUC idiom — and a GUC name is a single-quoted
   literal, precisely what the stripper correctly discards for
-  `eq(decks.scope, 'session')`. Neither fix alone is sufficient; both landed,
+  `eq(albums.kind, 'session')`. Neither fix alone is sufficient; both landed,
   pinned by a seven-case truth table where three cases must flip to `True` **and
   three must stay `False`**.
 - **Cross-layer egress joins.** `floor` was computed per `serves_resource` — a
-  free-text string an inventory agent wrote — so everything sharing the string
-  was compared regardless of layer, process or trust boundary. A Vue click
-  handler was compared against a cron worker's HMAC gate. Joins are now typed by
-  layer.
+  free-text string an inventory agent wrote — so everything sharing the string was
+  compared regardless of layer, process or trust boundary. A click handler in the
+  browser was compared against a scheduled job's signature check. Joins are now
+  typed by layer.
 - **Kind-derived gate floors no real gate text could reach.** `_KIND_RANK` mapped
   `capability`/`verification` to `GATE_VERIFIED`, a rank only the keywords
   `2fa|mfa|otp|verif|step-up|…` reach — so request-scoped RLS GUCs gave every
@@ -467,18 +502,17 @@ composer landed. Nobody re-checked it.
   actually observed, with an explicit `gate_rank_hint` overriding the keyword
   ranker. The old behaviour meant *the more precisely an analyst described a real
   control, the more likely it was to rank 0 and be filed CRITICAL*.
-- **Three silent-corruption bugs, all shipped in v2.5.0:** an `IndexError` on a
-  sink whose `reachable_via` was present-but-empty (`.get(k, default)[0]` only
-  defaults on a *missing* key) that **crashed §6.19 entirely**; neither
-  reconciler reading an ignore file, so a run scanned an unrelated cloned repo;
-  and `_norm` using `str(p).lstrip("./")` — a **character set**, not a prefix, so
-  `.output/` became `output/`. The last two together produced **64 phantom
-  coverage failures that masked 7 real credential gaps and 129 real collection
-  gaps**. These were fail-closed gates failing in the *noisy* direction, which is
-  the specific way a fail-closed gate stops being trusted.
+- **Three silent-corruption bugs, all shipped in v2.5.0:** an `IndexError` on a sink
+  whose `reachable_via` was present-but-empty (`.get(k, default)[0]` only defaults
+  on a *missing* key) that **crashed §6.19 entirely**; neither reconciler reading an
+  ignore file, so a run could scan an unrelated repository; and `_norm` using
+  `str(p).lstrip("./")` — a **character set**, not a prefix, so `.cache/` became
+  `cache/`. The last two together produced **dozens of phantom coverage failures
+  that hid the real ones**. These were fail-closed gates failing in the *noisy*
+  direction, which is the specific way a fail-closed gate stops being trusted.
 - **The L1 age gate was keyed on the same broken label** — `confidence ==
-  "CONFIRMED"` — so the gate that exists to stop a real finding rotting for 96
-  days fired on the 9.6%-true population and skipped the 92.1%-true one. Re-keyed
+  "CONFIRMED"` — so the gate that exists to stop a real finding rotting for
+  months fired on the 9.6%-true population and skipped the 92.1%-true one. Re-keyed
   on `evidence_class`. *(Found while implementing; not in the calibration
   analysis.)*
 - **`chain_severity` was computed before suppression**, so a suppressed chain
@@ -489,11 +523,11 @@ composer landed. Nobody re-checked it.
   refutation meant tagging it with the capability the *disproven* defect would
   have granted — feeding a refuted capability into the composition graph to
   satisfy other findings' preconditions. Refuted rows are now exempt.
-- **Duplicate ids survived Phase 7.** 1361 rows carried 1256 distinct ids; seven
-  `config` ids appeared six times each with three distinct payloads. Dedup keyed
-  on `(file, line, category, fingerprint)` while only 420 of 1361 rows carried a
-  fingerprint at all. Nine surplus rows sat inside the HIGH+ population, so every
-  headline count in the report was overstated. Id-first dedup plus a uniqueness
+- **Duplicate ids survived Phase 7.** Some `config` ids
+  appeared several times with different payloads. Dedup keyed
+  on `(file, line, category, fingerprint)` while only a minority of rows carried a
+  fingerprint at all. Some surplus rows sat inside the HIGH+ population, so the
+  headline counts in the report were overstated. Id-first dedup plus a uniqueness
   assertion before SARIF.
 - **SARIF carried no finding `id`** — only `ruleId` as `<category>/<CWE>`, which
   is neither unique nor joinable. This is why 255 triage verdicts could not be
@@ -513,31 +547,31 @@ composer landed. Nobody re-checked it.
 ### Changed
 
 - **The report's reading path is now class-major, severity-minor.** v2.5 told
-  readers *"the 182 CONFIRMED + deep-dive findings are the trustworthy spine"* —
-  half that spine was 9.6% true and the other half 92.1%, and merging them hid a
-  factor of ten. No band may mix `evidence_class` values. Severity-major *with*
-  class sub-bands is explicitly not sufficient: it satisfies the letter while
-  still pointing the reading path at the worst pile first.
+  readers to trust the CONFIRMED and the deep-dive findings alike — the first were
+  9.6% true and the others 92.1%, and merging them hid a factor of ten. No band may
+  mix `evidence_class` values. Severity-major *with* class sub-bands is explicitly
+  not sufficient: it satisfies the letter while still pointing the reading path at
+  the worst pile first.
 - **§6.19/§6.20 emit `attacked`, not a confidence.** Both must now scope their
   refutations; §6.20 additionally requires the `file:line` of the predicate it
   claims to have found — a refutation with no line is not a refutation.
-- **A subsystem-wide remediation must enumerate its members.** The calibrated run
-  advised adding a clamp across a path glob where **11 of 16 handlers had nothing
-  to clamp** — the pivotal table has no such column, so the change would either
-  no-op or deny every legitimate caller. "Add X across `path/**`" is a claim
+- **A subsystem-wide remediation must enumerate its members.** For example,
+  *"add `requireTenantScope` across `admin/reports/**`"* is wrong for every handler
+  whose table has no `tenant_id`: it either does nothing or denies every legitimate
+  caller. "Add X across `path/**`" is a claim
   about every member and now needs the same evidence bar as a finding.
 - **Design records outrank inference.** Where a decision record ratifies an
   asymmetry, an inference that the asymmetry *is* the finding requires an
-  explicit rebuttal of the record. In the calibrated run this theme's
-  remediation would have added a call that cannot fire, against the design record.
+  explicit rebuttal of the record. Otherwise the remediation may add a call that
+  cannot fire, against the design record.
 
 ## [2.5.0] — 2026-07-25
 
-**Sufficiency & severity arithmetic.** A live v2.4.0 run (all six scanners, no
-degraded mode) returned a clean bill for an endpoint disclosing every user's
-private data to any authenticated caller. Two methodology gaps let that happen,
-and a third defect meant v2.4's flagship control could not run at all from a real
-install. See `docs/EPIC-v2.5-sufficiency-severity.md`.
+**Sufficiency & severity arithmetic.** v2.4.0 could return a clean bill for a list
+endpoint that checks the login but not whose rows it returns, even with all six
+scanners and no degraded mode. Two methodology gaps let that happen, and a third
+defect meant v2.4's flagship control could not run at all from a real install. See
+`docs/EPIC-v2.5-sufficiency-severity.md`.
 
 ### Added
 
@@ -546,7 +580,7 @@ install. See `docs/EPIC-v2.5-sufficiency-severity.md`.
   Phase-2 inventory (`phase-02-collections.json`, `lib/collection-schema.json`)
   with a fail-closed coverage gate:
   - **C1** unscoped collection of a sensitive entity (CWE-1220). A `WHERE` clause
-    being present proves nothing — `scope = 'user'` constrains *which* rows, not
+    being present proves nothing — `kind = 'private'` constrains *which* rows, not
     *whose*. `role_restricted` counts as unscoped unless the role is admin-tier.
   - **C2** authorization by decoration — a per-row permission computed and
     attached instead of applied (CWE-863). Write-permission decoration on a
@@ -572,8 +606,8 @@ install. See `docs/EPIC-v2.5-sufficiency-severity.md`.
     so multi-hop chains propagate.
   - **R2** prose matching `combined with|chained|together with|…` that names
     another finding binds severity ≥ that finding's. Fires with **zero**
-    capability tags — five lines of regex that alone would have caught the
-    historical case.
+    capability tags — five lines of regex that alone catch the
+    motivating case.
   - **R3** any path from an *unprivileged* persona to a crown jewel is CRITICAL,
     applied via a **backward slice** so bystanders are not escalated.
   - **R4** severity may not decrease across runs without a `severity_history`
@@ -610,7 +644,7 @@ install. See `docs/EPIC-v2.5-sufficiency-severity.md`.
   to compose.
 - **Tests**: `tests/test-collection-scoping.sh`, `tests/test-attack-paths.sh` and
   fixtures under `tests/fixtures/{collection-scoping,attack-paths,partition-coverage}/`
-  — including a faithful reproduction of the handler that passed the v2.4 audit.
+  — including a handler of the kind that v2.4 let pass.
   Each gate has a negative control; a gate that fires on everything gets
   disabled, and a disabled gate catches nothing. Both wired into CI.
 
@@ -692,7 +726,7 @@ more HIGH regressions plus three MEDIUMs — while confirming two round-2 fixes
 CLEAN. The pattern is why the two-round rule is a floor, not a ceiling:
 
 - The forward-only statement window stopped at the cited line whenever its own
-  brackets balanced, so `const rows = await db.select().from(decks)` never read
+  brackets balanced, so `const rows = await db.select().from(albums)` never read
   the `.where(...)` on the next line and flagged a **correctly scoped** handler.
   Now continues across a method chain, still forward-only.
 - Baseline drift assignment was first-come-first-served by findings order: a
@@ -731,9 +765,9 @@ outside the suite's coverage at the time:
 mechanism rather than its reasoning:
 
 - The identifier-component split discards quote characters along with all other
-  punctuation, so `eq(decks.scope, 'session')` produced a standalone component
+  punctuation, so `eq(albums.kind, 'session')` produced a standalone component
   `session` indistinguishable from a real identifier and scored as caller-bound.
-  That is the founding `scope = 'user'` bug wearing a different literal, and it
+  That is the founding `kind = 'private'` bug wearing a different literal, and it
   would have laundered an unscoped PII-bearing collection past C1. String
   literals are now blanked before analysis.
 - The Python `def` alternative kept the `^\s*` that round 4 removed from every
@@ -783,9 +817,9 @@ inventory **loud**, not impossible.
 ## [2.4.0] — 2026-06-19
 
 **Authorized-Egress detection** — catch the control-with-no-enforcer /
-confused-deputy / capability-URL class that survived multiple prior audits + two
-adversarial reviews (RCA: a 2FA `__sv_` cookie minted at a resolver but never
-consumed on the byte-serving content endpoints). Design was itself adversarially
+confused-deputy / capability-URL class, which an audit can pass over
+several times (for example, a signed download token that one endpoint issues and the
+file endpoint never reads). Design was itself adversarially
 reviewed before build; see `docs/EPIC-v2.4-authorized-egress.md`.
 
 ### Added
@@ -793,11 +827,11 @@ reviewed before build; see `docs/EPIC-v2.4-authorized-egress.md`.
   core. Rules R2–R5 over a path-sensitive inventory: R2 gate-asymmetry across
   sinks, R3 capability-only/ungated byte path, R4 credential minted with
   **zero readers** (theatre), **R5 cross-layer gate-location** (the rule that
-  catches the deck bug — gate lives on a resolve surface, not the byte sink). Gate
+  catches the motivating case — gate lives on a resolve surface, not the byte sink). Gate
   ranking is **negation-aware** (an absent control described in prose ranks as no
   gate — conservative, over-flags rather than misses). Default-deny sensitivity.
   Emits finding-schema JSONL with a `verification_probe` (the curl that should
-  fail — RCA §11).
+  fail).
 - **Fail-closed coverage gate** — a deterministic per-framework extractor
   (`lib/egress-detection.md`) enumerates candidate egress sinks; the run FAILS if
   the agent inventory neither classifies nor explicitly dismisses any candidate.
@@ -808,7 +842,7 @@ reviewed before build; see `docs/EPIC-v2.4-authorized-egress.md`.
 - **Phase 6 §6.19** — runs the reconciliation, then an *adversarial confirmation*
   fan-out ("construct the unauthenticated request that returns the bytes, or
   prove it impossible") that writes the executable probe.
-- **Tests** — `tests/test-egress.sh` (CI): deck-bug caught, coverage gate fails-
+- **Tests** — `tests/test-egress.sh` (CI): motivating case caught, coverage gate fails-
   closed, extractor recall across modalities (file/proxy/graphql/sse/presigned/
   db), and a **metamorphic battery** (gate-moved, conditional-bypass, resource-
   rename, sink-kind-swap) each still caught. Synthetic source app +

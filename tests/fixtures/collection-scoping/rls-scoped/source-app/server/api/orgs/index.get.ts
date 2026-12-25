@@ -5,6 +5,6 @@
 // predicate at all: C5 fired, rewrote the row to unscoped, and C1 followed.
 export default defineEventHandler(async (event) => {
   const session = await requireAuth(event)
-  const rows = await db.execute(sql`SELECT id, name FROM org WHERE owner_id = NULLIF(current_setting('app.user_teammate_id', true), '')::uuid`)
+  const rows = await db.execute(sql`SELECT id, name FROM org WHERE owner_id = NULLIF(current_setting('app.user_member_id', true), '')::uuid`)
   return { data: rows }
 })

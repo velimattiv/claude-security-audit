@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "skill_version": "2.4.0",
+  "sinks": [
+    {
+      "id": "exports:sink:download",
+      "sink_file": "src/exports/download.ts",
+      "line": 10,
+      "kind": "file",
+      "framework": "Express",
+      "serves_resource": "Statement",
+      "reachable_via": ["/exports/{jobNo}/file"],
+      "guarded_paths": [
+        {"branch_id": "finished", "condition": "the job has finished", "enforced_gate": "none (only the job's state)", "serves_bytes": true}
+      ],
+      "coverage": "complete"
+    },
+    {
+      "id": "exports:sink:storage-link",
+      "sink_file": "src/exports/download.ts",
+      "line": 16,
+      "kind": "presigned_url",
+      "framework": "Express",
+      "serves_resource": "Statement",
+      "reachable_via": ["/exports/{jobNo}/link"],
+      "guarded_paths": [
+        {"branch_id": "link", "enforced_gate": "none", "serves_bytes": true}
+      ],
+      "coverage": "complete"
+    },
+    {
+      "id": "invoice:sink:download",
+      "sink_file": "src/invoices/download.ts",
+      "line": 9,
+      "kind": "file",
+      "framework": "Express",
+      "serves_resource": "Invoice",
+      "reachable_via": ["/invoices/{no}/file"],
+      "guarded_paths": [
+        {"branch_id": "billing-role", "condition": "user has billing role", "enforced_gate": "role:billing", "serves_bytes": true}
+      ],
+      "coverage": "complete"
+    }
+  ],
+  "dismissed": []
+}

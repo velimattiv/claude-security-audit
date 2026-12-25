@@ -4,7 +4,7 @@
 #   Weekly         mode: update   reviews what changed since the last audit
 #   By hand        your choice    run the first full audit locally, not here
 #
-# Every run costs model tokens. A full audit of a large codebase cost about $67.
+# Every run costs model tokens. A full audit of a large codebase costs very roughly $60 to $200.
 #
 # Not tested on a live repository yet. Read it before you use it.
 #
@@ -49,7 +49,7 @@ jobs:
       - name: Install the skill, the scanners and Claude Code
         # A tag can be moved. To rule that out, check out a commit you have looked at.
         run: |
-          git clone --depth 1 --branch v3.0.0 https://github.com/velimattiv/claude-security-audit.git "$RUNNER_TEMP/csa"
+          git clone --depth 1 --branch v3.0.1 https://github.com/velimattiv/claude-security-audit.git "$RUNNER_TEMP/csa"
           bash "$RUNNER_TEMP/csa/scripts/install-skill.sh" --harness claude
           bash "$RUNNER_TEMP/csa/scripts/install-scanners.sh"
           curl -fsSL https://claude.ai/install.sh | bash

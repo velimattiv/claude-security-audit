@@ -15,13 +15,13 @@
   "sinks": [
     {
       "id": "report:sink:cli-summary",
-      "sink_file": "plugin/scripts/summarise.mjs",
+      "sink_file": "tools/report/summary.mjs",
       "line": 47,
       "kind": "db_entity",
       "framework": "node",
       "serves_resource": "Report",
       "destination": "local_stdout",
-      "reachable_via": ["npx summarise --since 7d"],
+      "reachable_via": ["npx report --since 7d"],
       "guarded_paths": [
         {
           "branch_id": "print",
@@ -34,14 +34,14 @@
     },
     {
       "id": "report:sink:cli-cache",
-      "sink_file": "plugin/scripts/cache-state.mjs",
+      "sink_file": "tools/report/cache.mjs",
       "line": 88,
       "kind": "file",
       "framework": "node",
       "serves_resource": "Report",
       "destination": "local_fs",
       "path_control": "own_config",
-      "reachable_via": ["npx summarise --cache"],
+      "reachable_via": ["npx report --cache"],
       "guarded_paths": [
         {
           "branch_id": "persist",

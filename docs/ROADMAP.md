@@ -345,10 +345,10 @@ provenance block listing every family that reached the headline band with an
 unmeasured rate. Until (b) exists, an unmeasured family is silent in the report,
 which is the condition `KNOWN-GAPS` #26 documents. **Effort** S-M.
 
-### Calibrate on a second, non-TypeScript target
+### Calibrate on a second target in another stack
 
-**Problem.** Every measured rate in `manifest.yaml` comes from one Nuxt 4 /
-h3 / drizzle monolith (`KNOWN-GAPS` #25). The deep-dive prompts were written
+**Problem.** Every measured rate in `manifest.yaml` comes from one large web
+application (`KNOWN-GAPS` #25). The deep-dive prompts were written
 against idioms that target uses. A polyglot repo may produce a materially
 different precision profile and nothing would reveal it.
 
@@ -368,17 +368,17 @@ headline band, which is the correct holding position, but a barred family that i
 never re-measured stays barred forever and eventually gets deleted for being
 useless.
 
-**Fix.** After the Wave 2 template-awareness fix has run against a drizzle or
-Kysely target, triage the C-rule output specifically and update
-`rule_family_precision`. `calibration-report.py --by-rule` splits C1 from C5, so
-the two can be judged separately — they may not deserve the same verdict.
+**Fix.** After the Wave 2 template-awareness fix has run against a codebase that
+writes its queries in tagged templates, triage the C-rule output specifically and
+update `rule_family_precision`. `calibration-report.py --by-rule` splits C1 from C5,
+so the two can be judged separately — they may not deserve the same verdict.
 **Effort** M.
 
 ### Precision measurement is unverifiable without stable ids
 
 **Problem.** `calibration-report.py` joins findings to verdicts on the finding
-`id`. Story 4.1 found 1361 rows carrying only 1256 distinct ids (seven `config`
-ids appeared six times each, with three distinct payloads among the six). A
+`id`. Story 4.1 found rows that shared an id, some of them with different
+payloads. A
 duplicated id makes a verdict ambiguous, and the script currently resolves it
 last-wins with a warning.
 

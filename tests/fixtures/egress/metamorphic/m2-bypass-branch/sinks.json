@@ -4,11 +4,11 @@
   "schema_version": 1,
   "sinks": [
     {
-      "id": "deck:sink:cond", "sink_file": "a/cond.ts", "line": 1, "kind": "file",
-      "serves_resource": "Deck", "coverage": "complete",
+      "id": "exports:sink:cond", "sink_file": "a/cond.ts", "line": 1, "kind": "file",
+      "serves_resource": "Statement", "coverage": "complete",
       "guarded_paths": [
-        {"branch_id": "authed", "enforced_gate": "role:viewer + canAccessDeck", "serves_bytes": true},
-        {"branch_id": "bypass", "condition": "publishLink exists", "enforced_gate": "none (publishLink exists)", "serves_bytes": true}
+        {"branch_id": "authed", "enforced_gate": "role:member + owner of the job", "serves_bytes": true},
+        {"branch_id": "bypass", "condition": "job finished", "enforced_gate": "none (job finished)", "serves_bytes": true}
       ]
     }
   ],

@@ -6,13 +6,15 @@
 - `.claude-audit/current/phase-02-surface.json` (one row per attack-surface item: route, handler file+line, method, auth status, trust zone)
 - `.claude-audit/current/phase-02-sinks.json` (egress-sink inventory — §2.11; ALWAYS written, empty `sinks: []` if none)
 - `.claude-audit/current/phase-02-credentials.json` (credential mint/consume ledger — §2.11; ALWAYS written, empty `credentials: []` if none)
-- `.claude-audit/current/phase-02-collections.json` (collection row-scoping inventory — §2.12; ALWAYS written, empty `collections: []` if none)
+- `.claude-audit/current/phase-02-collections.json` (collection row-scoping inventory — §2.12; ALWAYS written, empty `collections: []` if none, or if nobody was asked to judge the queries)
 - `.claude-audit/current/phase-02.done`
 
 ⛔ **You write `phase-02-surface.json` only.** Do not inventory 2.11 and 2.12 yourself:
-`lib/inventory.py split` extracts the candidates, the plan's `inventory` agents judge
-them by the rules in those sections, and `lib/inventory.py join` writes the other
-files and `phase-02.done`. Go on to Phase 3 once the surface file exists, and run the
+`lib/inventory.py split` extracts the candidates, the plan's `inventory` agent judges
+the data exits by the rules in 2.11, and `lib/inventory.py join` writes the other
+files and `phase-02.done`. The list queries (2.12) go to the reviewers of
+`collection_scope` as a list. Agents that judge every one of them are started only with
+`split --judge-lists`: they file no findings, and cost up to a dozen agents. Go on to Phase 3 once the surface file exists, and run the
 Verify block at the bottom after `join`.
 
 📖 Phase 5's auth + IDOR categories and Phase 6's API Top 10 mapping both read `phase-02-surface.json`. A skipped surface row is a missed auth check.
@@ -116,7 +118,7 @@ Every surface row in `surfaces[]` MUST include:
 > "what is the resource's *strongest intended gate*, and is it enforced on
 > **every branch** that emits bytes?" Record `serves_resource` + `intended_gate`,
 > and enumerate `guarded_paths` per branch. A handler with an authed branch AND
-> a conditional unauthenticated bypass branch (the deck-2FA shape) MUST show both
+> a conditional unauthenticated bypass branch (a link that skips the check) MUST show both
 > branches — recording only the authed one is the exact miss this release fixes.
 
 ## 2.5 — Handler body extraction & hashing
@@ -240,7 +242,8 @@ Write the consolidated surface document to
 ```
 
 Then run §2.11 to write `phase-02-sinks.json` and `phase-02-credentials.json`,
-and §2.12 to write `phase-02-collections.json`. Apply §2.13 (evidence-based
+and, only after `split --judge-lists`, §2.12 to write `phase-02-collections.json`
+(`inventory.py join` writes an empty one otherwise). Agents and scripts do this, not you. Apply §2.13 (evidence-based
 partition promotion) before writing the marker. Write `phase-02.done` only after
 all four artifacts exist.
 
@@ -269,8 +272,8 @@ The surface inventory above catalogues **ingress**. This section catalogues
 **egress of sensitive data** + the **credential mint/consume map** — the inputs
 to the Phase 6 §6.19 Authorized-Egress reconciliation. Both files are GLOBAL
 (span all partitions) because a credential's writer and a resource's byte-serving
-sink routinely live in different partitions (the deck bug's cookie was minted in
-`/s/...` and ignored in `/api/decks/...`).
+sink routinely live in different partitions (for example, a cookie set by the share
+page and ignored by the API route that serves the files).
 
 **Method is deterministic-candidate-first (fail-closed).** Do NOT free-form
 enumerate from memory — that is how sinks get missed:
@@ -314,7 +317,7 @@ proceeding.
 > **v2.5 — sinks are not only byte sinks.** The sink inventory's `kind` enum now
 > admits `json_collection`, `json_metadata`, and `identifier_list`. A JSON list
 > of other principals' identifiers **is** an egress of sensitive data: UUIDs plus
-> titles were the discovery half of a real incident, and because the v2.4 sink
+> titles are the discovery half of an attack, and because the v2.4 sink
 > inventory admitted only byte-emitting sinks, the handler that served them never
 > entered `phase-02-sinks.json` and §6.19 never evaluated it. If a surface emits
 > a resource's *identity or metadata* to someone who should not know the resource
@@ -345,10 +348,9 @@ caller; six of 49 sampled false positives were exactly that.
 
 **`path_control`** ∈ `fixed` | `own_config` | `env` | `argv` | `repo` | `caller`
 — on `local_fs` sinks. **This is the field new rule R6 keys on, and it is the
-one most likely to be left unset on a real finding.** The calibrated run *missed*
-a CRITICAL because a repo-steerable state directory made a hook write a live
-access token into an attacker's working tree — no network call, so no egress rule
-could see it. The discriminator is not "is it a file" but **who controls the
+one most likely to be left unset on a real finding.** Example: a tool that
+takes its state directory from the repository it runs in and writes a live access token
+there. No network call, so no egress rule can see it. The discriminator is not "is it a file" but **who controls the
 path**: `repo` or `caller` means an untrusted party steers it.
 
 **`gate_rank_hint`** ∈ `none` | `authn` | `authz` | `verified` — on a branch
@@ -356,9 +358,8 @@ whose gate you have read and understood. It **overrides** the keyword ranker,
 which is a fallback and no longer the authority. Set it whenever your gate
 description is precise, because the v2.5 behaviour was perverse: the ranker
 scores unrecognised text as `none`, so **the more accurately you described a real
-control, the more likely it was to rank 0 and be filed CRITICAL.** One paragraph
-of genuine, correct hardening — atomic rename, compare-and-swap, fail-closed
-parse — was filed CRITICAL for containing none of the ranker's keywords.
+control, the more likely it was to rank 0 and be filed CRITICAL.** A paragraph
+of correct hardening could be filed CRITICAL for containing none of the ranker's keywords.
 
 ## 2.12 — Collection inventory (v2.5, GLOBAL) — row scoping, not gate presence
 
@@ -367,9 +368,9 @@ parse — was filed CRITICAL for containing none of the ranker's keywords.
 still wrong:
 
 ```ts
-const session = await requireRole(event, 'reader')             // gate EXISTS
-  .where(and(eq(decks.scope, 'user'), isNull(decks.deletedAt))) // no owner predicate
-const tree = applyCanWrite(rawTree, session)                    // decorates, never filters
+const session = await requireRole(request, 'member')           // gate EXISTS
+  .where(eq(albums.kind, 'private'))                           // no owner predicate
+return rows.map(r => ({ ...r, canEdit: r.ownerId === session.user.id })) // decorates, never filters
 ```
 
 Every field in §2.4 records gate **presence**. None can express *"authentication

@@ -5,7 +5,7 @@
   plan-agents.py add --id gap-1 --stage gaps --areas a,b --categories auth --task FILE
   plan-agents.py inspect             large projects, after the join: a second look at risky code
   plan-agents.py group               after the join: which root causes are behind the findings
-  plan-agents.py prove [--rest]      check the findings of serious root causes; --rest: all others too
+  plan-agents.py prove [--rest]      after joining doubles, when several agents sorted: check the findings of serious root causes; --rest: all others too
   plan-agents.py show
 
 `plan` reads partitions.json and project-rules.md and writes agent-plan.json,
@@ -29,10 +29,13 @@ Who reads what, and why (measured on one small and one large project):
               cause twice: today, and if the control that stops it now fell away.
               Nothing is left out. In a test 183 findings became 60 causes, and the
               17 serious ones made a first page a person can act on.
+  join        only when several agents sorted: one of them names the root causes that
+              appear twice, before anybody pays for proving them twice.
   prove       a mid-size model proves or disproves single findings, by default those of
               serious causes. Asking "is it worth fixing?" hid real flaws; asking "is it
               true?" did not. In a test it got 24 of 24 planted claims right, three
-              times, and cost less than the stronger model.
+              times, and cost less than the stronger model. It must name what limits
+              an attack, with file and line, before it may call a flaw medium or worse.
 """
 import argparse
 import math
@@ -42,8 +45,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from audit_common import (VERDICTS, AUDIT, CUR, SERIOUS, SKILL, SMALL_LOC, Partitions, config, count_lines, die, norm_path,  # noqa: E402
-                          now, read_json, read_jsonl, read_loose, repo_files, reviewable, risk_score, write_json, write_text)
+from audit_common import (load_sibling, reviewable, plain, VERDICTS, AUDIT, CUR, SERIOUS, SKILL, SMALL_LOC, Partitions, config, count_lines, die, norm_path, skipped_by_name,  # noqa: E402
+                          now, read_json, read_jsonl, read_loose, repo_files, risk_score, write_json, write_text)
 
 PLAN = CUR / "agent-plan.json"
 CATEGORIES = ["auth", "idor", "token_scope", "mitm", "crypto", "secret_sprawl", "deployment", "injection",
@@ -60,10 +63,10 @@ MODELS = {
     "group": {"model": "opus", "effort": "medium"},      # findings into rated root causes
     "prove": {"model": "sonnet", "effort": "high"},      # is this one claim true?
 }
-# Dollars per agent at list price: (small, large). Large is a measured full audit of
-# about 235K lines, small one of 2.5K lines. Between them it grows with the lines the
-# agent is given. Two runs: good for an order of magnitude only.
-COST = {"reader": (0.5, 3.0), "functions": (1.1, 4.0), "critical": (0.7, 2.9), "deep": (0.4, 3.0), "inventory": (0.3, 1.0), "gap": (0.35, 1.7),
+# Dollars per agent at list price: (small, large). Between them the price grows with the
+# lines the agent is given. From a handful of runs, small and large: good for an order
+# of magnitude only.
+COST = {"reader": (0.6, 5.5), "functions": (1.3, 5.2), "critical": (0.7, 2.9), "deep": (0.4, 3.0), "inventory": (0.4, 2.0), "gap": (0.35, 1.7),
         "config": (0.45, 2.0), "privacy": (0.45, 1.9)}
 AREA_FULL, REPO_FULL = 40000, 200000  # lines at which the large price is reached
 CHUNK_UNITS = 500  # functions one agent answers for
@@ -162,10 +165,12 @@ class Plan:
         write_text(CUR / "prompts" / f"{aid}.md", "\n".join(lines).rstrip() + "\n")
 
     def save(self):
-        cost = sum(a["estimated_cost"] for a in self.doc["agents"]) + (self.doc.get("later") or 0)
-        self.doc["estimate"] = {"agents": len(self.doc["agents"]), "usd_low": round(cost * 0.7),
+        n = len(self.doc["agents"])
+        lead = 0.5 + 0.2 * max(0, n - 5)  # it reads every agent's reply, and the more there are the longer it runs
+        cost = sum(a["estimated_cost"] for a in self.doc["agents"]) + (self.doc.get("later") or 0) + (lead if n else 0)
+        self.doc["estimate"] = {"agents": n, "usd_low": round(cost * 0.7),
                                 "usd_high": round(cost * 1.6),
-                                "basis": ("this includes the second look later; " if self.doc.get("later") else "") + "the orchestrating session comes on top"}
+                                "basis": ("this includes the second look later; " if self.doc.get("later") else "") + "the leading session is included, at the price of a mid-size model"}
         write_json(PLAN, self.doc)
 
     def show(self):
@@ -197,7 +202,7 @@ def chunks(P, areas, only=None, scope=""):
     for f in repo_files():
         # a template or workflow no area claims is read all the same; for source files phase 1 stops
         area = P.of(f) or (None if P.left_out(f) else {"id": NO_AREA})
-        if not area or area["id"] not in order and area["id"] != NO_AREA or not reviewable(f) or only is not None and f not in only:
+        if not area or area["id"] not in order and area["id"] != NO_AREA or not P.reviewable(f) or only is not None and f not in only:
             continue
         if scope and f != scope and not f.startswith(scope + "/"):
             continue
@@ -276,8 +281,10 @@ def write_brief():
     if not rules.exists() or not rules.read_text().strip():
         die(f"write {rules} first: who is trusted, which data matters, what is already accepted (phase-05, step 1)")
     text = (SKILL / "templates/brief.md").read_text(encoding="utf-8")
+    live = CUR / "github-settings.md"  # read by a script, see github-settings.py
     text = (text.replace("{{root}}", os.getcwd()).replace("{{skill_dir}}", str(SKILL))
-            .replace("{{project_rules}}", rules.read_text(encoding="utf-8").strip()))
+            .replace("{{project_rules}}", rules.read_text(encoding="utf-8").strip())
+            + ("\n## GitHub\n" + live.read_text(encoding="utf-8").strip() + "\n" if live.exists() else ""))
     write_text(CUR / "brief.md", text)
 
 
@@ -313,7 +320,8 @@ def plan_full(plan, P, parts, cats, a, profile):
                 for c in cats:
                     if c in SEPARATE:
                         plan.add(f"{kind}{i}-{c}", "deep-dive", "deep", [p["id"] for p in g], [c], suffix,
-                                 "Do not open existing phase-05 files: others read the same code.\n\n" + focus(g, [c]))
+                                 ALONE + "\n\n" + (LISTS_HINT if c == "collection_scope" and (CUR / "list-queries.json").exists() else "")
+                                 + focus(g, [c]))
                 rest = [c for c in cats if c not in SEPARATE]
                 if a.categories and rest:
                     plan.add(f"{kind}{i}-other", "deep-dive", "deep", [p["id"] for p in g], rest, suffix, focus(g, rest))
@@ -340,6 +348,17 @@ def plan_update(plan, P, cats, a, profile):
         p = P.of(f)
         if p:
             by.setdefault(p["id"], []).append(f)
+    # A folder that was skipped by name until now, and that an area names since: nobody has read it yet.
+    base = load_sibling("baseline.py")
+    last = base.load()
+    before = Partitions(rows=base.manifest_rows(last))
+    had = before.reviewable if last.get("reads_named_folders") else reviewable
+    fresh = [f for f in repo_files() if not had(f) and P.reviewable(f) and f not in ch["changed"] + ch["added"]]
+    for f in fresh:
+        by.setdefault(P.of(f)["id"], []).append(f)
+    plan.doc["fresh"] = fresh  # the second look reads this
+    if fresh:
+        print(f"note: {len(fresh)} files are read for the first time, because an area names their folder now")
     for pid in ch.get("not_reviewed_last_time") or []:
         by.setdefault(pid, [])
     known = {k["partition"] for k in read_json(CUR / "known-findings.json", {"findings": []})["findings"]
@@ -375,7 +394,10 @@ def plan_update(plan, P, cats, a, profile):
         ids = [p["id"] for p, _ in group]
         plan.add("upd-" + ids[0] + (f"-and-{len(ids) - 1}-more" if len(ids) > 1 else ""), "deep-dive", "deep", ids, cats,
                  task=focus([p for p, _ in group]), files=[f for _, fs in group for f in fs])
-    new = {f for fs in by.values() for f in fs} | {f for f in ch["changed"] + ch["added"] if P.of(f) is None and reviewable(f) and not P.left_out(f)}
+    new = {f for fs in by.values() for f in fs} | {f for f in ch["changed"] + ch["added"] if P.of(f) is None and P.reviewable(f) and not P.left_out(f)}
+    # an area without specialists has only this reading: when it did not finish last time, all its files are due
+    plain_only = {p["id"] for p in P.rows if p.get("depth") == "inventory-only"} & set(ch.get("not_reviewed_last_time") or [])
+    new |= {f for f in repo_files() if plain_only and P.reviewable(f) and (P.of(f) or {}).get("id") in plain_only}
     if new:  # a second reading that does not know what the first is looking for
         readers(plan, P, P.rows, cats, only=new, sweep=False)
     if ch.get("shared_controls"):
@@ -397,6 +419,12 @@ def plan_update(plan, P, cats, a, profile):
     if not plan.doc["agents"]:
         print("Nothing that needs a reviewer has changed.")
 
+
+ALONE = "Do not open existing phase-05 files: others read the same code."
+LISTS_HINT = """.claude-audit/current/list-queries.json lists the database reads a script found, by file and `partition`. Filter it by your
+areas and look at every one of them. It can miss some: look for others too.
+
+"""
 
 SWEEP_TASK = """Task: read every function, one by one. Another agent reads the same code as a whole; you make sure nothing is passed over.
 Method: {skill}/steps/deepdive/lens-weakness.md. Do not open existing phase-05 files, and do not read the cat-*.md files.
@@ -510,16 +538,34 @@ and everything on the path, then decide `attacked`:
 - "unsure": the code alone does not settle it. `why` says which fact is missing and who knows it.
 That only a privileged person can do it, that it is minor, or that it looks intended does not disprove a claim: it is confirmed, with a
 lower rating. Judge the claim as written, not a neighbouring problem.
-Rate what holds with `proposed_severity`; for "partial", what an attacker gets once the control is gone:
+
+Before you rate a claim that holds, look for everything that makes the attack harder or its result smaller, and list it in `limits`:
+who or what the attacker needs first; numbers in the code or its settings (rate, size, time, amount); a control or a clean-up job
+somewhere else; code that runs only in a demo, a test or a disabled feature; data that is not real or not private. Each one is
+{{"what": "in your own words", "at": "file:line", "code": "the part of that line that shows it, copied exactly"}}. Copy numbers from the
+code, never from the claim, and never copy a credential: leave `code` out there. When you found nothing, `limits` is [] and `searched`
+says where you looked. A script checks both, and the quotes, for every rating of MEDIUM or above, and sends back what is missing.
+A limit lowers a rating; it never makes a true claim "refuted".
+Then rate what is left with `proposed_severity`; for "partial", what an attacker gets once the control is gone:
 {scale}
 Write .claude-audit/current/verdicts-{n}.json, a list with one entry per finding:
 {{"id", "attacked": "confirmed|partial|refuted|unsure", "proposed_severity": "CRITICAL|HIGH|MEDIUM|LOW", "protected_by", "refutation_scope",
-"why": "at most 300 characters: who does what, through which lines, and gains what"}}
+"limits": [...], "searched": "where you looked for limits", "why": "at most 300 characters: who does what, through which lines, and gains what"}}
 and one per root cause, {{"id": "RC-...", "proposed_severity", "why"}}: how bad it is today after what you read. Change the rating it has
-(`today`) only for a fact you can name in `why`. Where `part` says that you see only some of its findings, rate the ones you see: the
+(`today`) only for a fact you can name in `why`; the limits you found are such facts. Where `part` says that you see only some of its findings, rate the ones you see: the
 worst answer counts. `why` is needed also when the rating stays.
 Reply in under 80 words: counts, and what you disproved."""
 PROVE_SIZE = 40  # findings one agent checks
+
+JOIN_TASK = """Several agents each sorted a part of the findings into root causes, without seeing each other's. Find the root causes that are there twice.
+Read .claude-audit/current/join-in-{n}.json: every root cause with its attack, its fix and its places.
+Two are the same when one decision and one repair settle both: the same mistake, or the same missing control, described in other words or
+at other places. Open the code where the text does not settle it. They are not the same because they share a file, a flaw type or a
+theme ("missing limits"), or because one makes the other worse. When in doubt, leave them apart: a double is a nuisance, but a flaw hidden
+under another one is lost to the owner.
+Write .claude-audit/current/joins-{n}.json: [{{"keep": "RC-...", "same": ["RC-...", ...], "why": "the one repair that settles them"}}], or [].
+`keep` is the one whose title and attack cover both best. A script joins them, keeps every finding and the worst rating.
+Reply in under 60 words: how many you joined."""
 
 
 def group_price(n):
@@ -560,7 +606,7 @@ def inspect(plan):
     rows, _ = read_jsonl(CUR / "phase-07-findings-annexed.jsonl")
     P = Partitions()
     ch = read_json(CUR / "changes.json", {}) if plan.doc["mode"] == "update" else None
-    kept, left = risky_units(P, plan.doc.get("scope") or "", None if ch is None else {*ch.get("changed", []), *ch.get("added", [])})
+    kept, left = risky_units(P, plan.doc.get("scope") or "", None if ch is None else {*ch.get("changed", []), *ch.get("added", []), *plan.doc.get("fresh", [])})
     unsure = [x for f in sorted(CUR.glob("unsure-*.json")) for x in read_loose(f)[0]
               if isinstance(x.get("file"), str) and isinstance(x.get("line"), int)]
     if left:
@@ -628,7 +674,8 @@ def group(plan):
     n_agents = max(1, math.ceil(len(todo) / GROUP_SIZE))
     size = math.ceil(len(todo) / n_agents) or 1
     if n_agents > 1:
-        print(f"note: {len(todo)} findings are more than one agent sorts, so {n_agents} do; a cause split between them appears twice")
+        print(f"note: {len(todo)} findings are more than one agent sorts, so {n_agents} do; `prove` first has the causes joined that appear twice")
+        plan.doc["join_due"] = True
     keep = ("id", "severity", "file", "line", "cwe", "category", "title", "description", "sibling_sites", "protected_by", "notes")
     for i in range(n_agents):
         n, mine = first + i, todo[i * size:(i + 1) * size]
@@ -643,6 +690,34 @@ def group(plan):
                  task=GROUP_TASK.format(n=n, scale=SCALE, more=GROUP_MORE.format(n=n) if more else ""))
 
 
+def join(plan):
+    """Agents that sorted at the same time can each have named the same root cause. -> is there anything to join?"""
+    late = [a["id"] for a in plan.doc["agents"] if a["stage"] == "join" and not all((CUR / o).exists() for o in a["outputs"])]
+    given_up = {g["what"].split(" (")[0] for g in (read_json(CUR / "coverage-gaps.json", {}) or {}).get("gaps") or []} if (CUR / "phase-05.done").exists() else set()
+    if late := [i for i in late if f"agent {i}" not in given_up]:
+        print(f"note: {', '.join(late)} has not answered. Wait for it, or start it again; then run merge-findings.py and `prove` again")
+        return True
+    merged = CUR / "root-causes.json"
+    if merged.exists() and any(f.stat().st_mtime_ns > merged.stat().st_mtime_ns for f in CUR.glob("joins-*.json")):
+        print("note: the root causes were joined since the last merge. Run merge-findings.py, then `prove` again")
+        return True
+    if not plan.doc.pop("join_due", False):
+        return False
+    rows, n = open_rows(), 1 + sum(a["stage"] == "join" for a in plan.doc["agents"])
+    roots = []
+    for x in read_json(CUR / "root-causes.json", []):
+        mine = [r for r in rows if r.get("root_cause") == x["id"]]
+        if mine and not x.get("auto"):
+            roots.append({**{k: x.get(k) for k in ("id", "title", "today", "without_guardrail", "attack", "fix")},
+                          "findings": len(mine), "places": list(dict.fromkeys(f"{r['file']}:{r['line']}" for r in mine))[:15]})
+    if len(roots) < 2:
+        return False
+    write_json(CUR / f"join-in-{n}.json", {"root_causes": roots})
+    plan.add(f"join-{n}", "join", "group", [], [], usd=0.4 + 0.01 * len(roots), outputs=[f"joins-{n}.json"], task=JOIN_TASK.format(n=n))
+    print("note: several agents sorted the findings. Start this one first, run merge-findings.py, then run `prove` again")
+    return True
+
+
 def unchecked(rest):
     """[(root cause, its findings nobody checked)], serious causes only unless `rest`."""
     out, rows = [], [r for r in open_rows() if r.get("attacked") in (None, "not_attempted")]
@@ -654,7 +729,9 @@ def unchecked(rest):
 
 
 def prove(plan, rest):
-    """Is it true? By default for serious root causes only: that is where a wrong answer costs most."""
+    """Is it true? By default for serious root causes only: that is where a wrong answer costs most. -> does something have to happen first?"""
+    if join(plan):
+        return True
     batches, size, given = [], PROVE_SIZE, set()
     for f in CUR.glob("prove-in-*.json"):  # still with an agent, or answered since the last merge
         n, asked = f.stem.removeprefix("prove-in-"), handed_out(f.name)
@@ -739,6 +816,13 @@ def main():
             plan_update(plan, P, cats, a, profile)
         else:
             plan_diff(plan, P, cats, a.mode)
+        skipped_dirs = skipped_by_name(P)
+        plan.doc["skipped_folders"] = skipped_dirs
+        if skipped_dirs and a.mode in ("full", "update"):
+            shown = list(skipped_dirs.items())
+            print("note: nobody reads these folders, because of their names: " + ", ".join(f"{plain(f)} ({n} lines)" for f, n in shown[:15])
+                  + (f" and {len(shown) - 15} more" if len(shown) > 15 else "")
+                  + ". If one is deployed or served, name it in `paths_included` of a full-depth area, such as \"mock/**\", and plan again")
         write_json(CUR / "phase-05-skipped.json", {"skipped": [
             {"category": c, "partition": "all", "reason": why} for c, why in skipped]})
         plan.save()
@@ -753,21 +837,21 @@ def main():
         if unknown or set(cats) - set(CATEGORIES):
             die(f"unknown area or category: {', '.join(sorted(unknown | (set(cats) - set(CATEGORIES))))}")
         plan.add(a.id, a.stage, a.role, areas, cats, "." + re.sub(r"[^a-z0-9]", "", a.id.lower()),
-                 Path(a.task).read_text(encoding="utf-8"), cost="gap" if a.stage == "gaps" else None)
+                 ALONE[:-1] + ", unless the task names one.\n\n" + Path(a.task).read_text(encoding="utf-8"), cost="gap" if a.stage == "gaps" else None)
     else:
         if a.cmd != "show" and not (CUR / "phase-07-findings-annexed.jsonl").exists():
             die("run merge-findings.py first")
         plan.doc.pop("later", None)
-        before = len(plan.doc["agents"])
+        before, wait = len(plan.doc["agents"]), False
         if a.cmd == "inspect":
             inspect(plan)
         elif a.cmd == "group":
             group(plan)
         elif a.cmd == "prove":
-            prove(plan, a.rest)
+            wait = prove(plan, a.rest)
         if a.cmd != "show":
             print("start these: " + ", ".join(x["id"] for x in plan.doc["agents"][before:]) if len(plan.doc["agents"]) > before
-                  else "nothing left to check")
+                  else "nothing to start yet, see the note" if wait else "nothing left to check")
     plan.save()
     plan.show()
     return 0

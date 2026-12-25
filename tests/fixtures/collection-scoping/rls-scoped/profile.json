@@ -5,7 +5,7 @@
     "schema_files": ["server/db/schema.ts"],
     "entities": [
       {"name": "Org",  "id": "Org",  "owner_cols": ["owner_id"],    "pii_cols": []},
-      {"name": "Task", "id": "Task", "owner_cols": ["teammate_id"], "pii_cols": []},
+      {"name": "Task", "id": "Task", "owner_cols": ["member_id"], "pii_cols": []},
       {"name": "Post", "id": "Post", "owner_cols": ["authorId"],    "pii_cols": []}
     ]
   },

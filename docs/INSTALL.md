@@ -20,7 +20,7 @@ Clone the repository, then use the installer so every referenced resource is
 copied and an existing installation is backed up:
 
 ```bash
-git clone --depth 1 --branch v3.0.0 \
+git clone --depth 1 --branch v3.0.1 \
   https://github.com/velimattiv/claude-security-audit.git ~/Code/csa
 bash ~/Code/csa/scripts/install-skill.sh --harness copilot
 # or: --harness claude
@@ -65,12 +65,12 @@ git clone <your-target-repo> /workspace/target
 copilot login
 
 # 3. Install the skill at user-level inside the container
-git clone --depth 1 --branch v3.0.0 \
+git clone --depth 1 --branch v3.0.1 \
   https://github.com/velimattiv/claude-security-audit.git ~/Code/csa
 bash ~/Code/csa/scripts/install-skill.sh --harness copilot
 
 # 4. Verify
-cat ~/.copilot/skills/security-audit/VERSION                  # 3.0.0
+cat ~/.copilot/skills/security-audit/VERSION                  # 3.0.1
 ls  ~/.copilot/skills/security-audit/manifest.yaml            # must exist
 ls  ~/.copilot/skills/security-audit/lib/validate-findings.py # must exist
 

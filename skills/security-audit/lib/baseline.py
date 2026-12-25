@@ -27,7 +27,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from audit_common import (AUDIT, CUR, LIB, RANK, Partitions, die, file_hash, git, load_sibling,  # noqa: E402
                           norm_path, now, output_dir, own_output, parse_time, plain, file_lines, identity, read_json, read_jsonl, repo_files,
-                          reviewable, risk_score, stray_links,
+                          keep_out_of_git, reviewable, risk_score, stray_links,
                           severity, version, write_json)
 
 FULL = AUDIT / "baseline.json"
@@ -182,6 +182,7 @@ def previous():
 
 
 def snapshot():
+    keep_out_of_git()
     files = {f: file_hash(f) for f in repo_files()}
     write_json(CUR / "file-hashes.json", {"at": now(), "run": uuid.uuid4().hex, "git_head": (git("rev-parse", "HEAD") or "").strip(), "files": files})
     print(f"{len(files)} files recorded")
@@ -531,6 +532,8 @@ def write():
     created = now()
     doc = {
         "schema_version": 2, "audit_id": prof.get("audit_id") or old.get("audit_id") or created, "skill_version": version(),
+        "reads_named_folders": True,  # 3.0.0 skipped mock/ and the like even when an area named them
+       
         "git_head": snap.get("git_head") or "", "git_branch": (git("rev-parse", "--abbrev-ref", "HEAD") or "").strip(),
         "created_at": created, "mode": plan["mode"], "run": snap.get("run"), "decisions": log, "due": gaps.get("due") or {},
         "last_full_audit": created if plan["mode"] == "full" and not missed else old.get("last_full_audit") or old.get("created_at") or created,
