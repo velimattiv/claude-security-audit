@@ -40,11 +40,17 @@ python3 "$SKILL_DIR/lib/plan-agents.py" add --id gap-1 --areas web-api,jobs --ca
 What stays open goes into `extra-gaps.json`: `[{"what","why","areas"}]`. List in
 `areas` only those that must be reviewed again next time.
 
-**6. The second look, then the judge.** `merge-findings.py`, `plan-agents.py
-inspect`, start the agents it names, join. Then `plan-agents.py judge`, start those,
-and join again. The judge decides what is real, what repeats another finding, and
-what is worth a place in the main list. Do not decide that yourself: a finding is
-never dropped or called wrong by the session that manages the audit.
+**6. The second look, then sort, then prove.** Each time: run the command, start the
+agents it names, run `merge-findings.py`.
+
+1. `plan-agents.py inspect`: the riskiest functions and open questions.
+2. `plan-agents.py group`: every finding goes under a root cause, rated twice: how bad
+   it is today, and how bad once the control that stops it falls away.
+3. `plan-agents.py prove`: the findings of critical and high root causes, one by one.
+   The rest is offered to the user at the end (`prove --rest`, workflow.md §8).
+
+Do not sort, rate or dismiss findings yourself: a finding is never dropped or called
+wrong by the session that manages the audit.
 
 **Which agents, and why these.** In a measured comparison on a small application, a
 plain "find every flaw" prompt found more than a dozen specialised agents, at a
@@ -56,7 +62,8 @@ twentieth of the price. So that is the core:
 | `sweep-<n>` | the same chunk, function by function (`deepdive/lens-weakness.md`) | Opus, medium |
 | `front<n>-*`, `back<n>-*` | access control, record ownership, injection and lists, across chunks | Sonnet, high |
 | `inspect-<n>` | large projects: the riskiest functions, open questions, combinations of findings | Opus, medium |
-| `judge-<n>` | every candidate: is it real, a repeat, worth fixing? | Opus, medium |
+| `group-<n>` | every finding: which root cause is behind it, and how bad is that? | Opus, medium |
+| `prove-<n>` | up to 40 findings: is each one true? | Sonnet, high |
 
 Sonnet did the `sweep` pass twice as a test: it cost as much as Opus and added two
 flaws to the plain reading where Opus added four. One application, so weak evidence.
@@ -64,10 +71,13 @@ flaws to the plain reading where Opus added four. One application, so weak evide
 The specialists and `inspect` run on large projects only. On a small one they added
 nothing; that they help on a large one is an assumption, not a measurement.
 
-`judge` replaced agents whose only task was to disprove. In a measured run those
-refuted none of 45 findings, and the report still listed 100 for 2,150 lines of
-code. What the judge calls minor goes to an appendix. A HIGH or CRITICAL finding
-never does.
+**Why not ask what is worth fixing?** An earlier version did, and moved what an agent
+called minor to an appendix. Real flaws got lost there. Of 40 reports that a benchmark
+counted as false alarms, about 38 were true when read by hand. So nothing is left out
+now. Being hard to do, or only open to an admin, lowers a rating and never removes a finding.
+
+**Why prove only the serious ones?** Checking 856 findings disproved 23. It was the most
+expensive step, and it pays where a wrong answer costs most.
 
 **A reader cannot pass on what it did not notice.** That is why a script, not a
 reader, chooses the risky functions. It looks for signs such as sign-in,
@@ -82,7 +92,7 @@ join different kinds of flaw in different places, and keeps the other CWEs in
 **Unsafe code behind a control** (`protected_by`) is never dropped. It has its own
 section in the report, stays in the baseline, is not uploaded, and is checked
 again when the control's file changes. The lead does not move a finding there: a
-reviewer or the disproving agent does.
+reviewer or the proving agent does.
 
 - `phase-05-<category>-<partition>[.suffix].jsonl` plus `.done` for every planned
   pair, and `phase-05-skipped.json`, must exist. `merge-findings.py` checks it.

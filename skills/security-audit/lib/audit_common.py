@@ -18,6 +18,8 @@ AUDIT = Path(".claude-audit")
 CUR = AUDIT / "current"
 SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]
 RANK = {s: len(SEVERITIES) - i for i, s in enumerate(SEVERITIES)}
+SCALE = [s.lower() for s in SEVERITIES[:4]]  # ratings of a root cause
+SERIOUS = {"critical", "high"}
 
 
 def die(message, code=2):
@@ -177,11 +179,6 @@ def severity(row):
 def is_protected(row):
     """Unsafe code that a control elsewhere stops today. A serious one is never set apart."""
     return bool(row.get("protected_by")) and RANK[severity(row)] < RANK["HIGH"]
-
-
-def is_minor(row):
-    """Judged true but not worth the main list. A serious one always is."""
-    return bool(row.get("appendix")) and RANK[severity(row)] < RANK["HIGH"]
 
 
 def line_text(line):

@@ -4,7 +4,8 @@
   plan-agents.py plan [--mode full|update] [--categories a,b] [--scope PATH] [--asvs]
   plan-agents.py add --id gap-1 --stage gaps --areas a,b --categories auth --task FILE
   plan-agents.py inspect             large projects, after the join: a second look at risky code
-  plan-agents.py judge               after the join: what is real, a repeat, worth fixing
+  plan-agents.py group               after the join: which root causes are behind the findings
+  plan-agents.py prove [--rest]      check the findings of serious root causes; --rest: all others too
   plan-agents.py show
 
 `plan` reads partitions.json and project-rules.md and writes agent-plan.json,
@@ -24,8 +25,14 @@ Who reads what, and why (measured on one small and one large project):
               script, because a reader cannot pass on what it did not notice), on
               what the readers were unsure about, and on how flaws combine. On a
               small project it found nothing new.
-  judge       a stronger model on every candidate: is it real, is it a repeat, is
-              it worth fixing? Only what passes goes in the main list.
+  group       a stronger model sorts every finding under its root cause and rates each
+              cause twice: today, and if the control that stops it now fell away.
+              Nothing is left out. In a test 183 findings became 60 causes, and the
+              17 serious ones made a first page a person can act on.
+  prove       a mid-size model proves or disproves single findings, by default those of
+              serious causes. Asking "is it worth fixing?" hid real flaws; asking "is it
+              true?" did not. In a test it got 24 of 24 planted claims right, three
+              times, and cost less than the stronger model.
 """
 import argparse
 import json
@@ -36,7 +43,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from audit_common import (AUDIT, CUR, SKILL, SMALL_LOC, Partitions, config, count_lines, die, is_protected, norm_path,  # noqa: E402
+from audit_common import (AUDIT, CUR, SERIOUS, SKILL, SMALL_LOC, Partitions, config, count_lines, die, is_protected, norm_path,  # noqa: E402
                           now, read_json, read_jsonl, repo_files, reviewable, risk_score, write_json, write_text)
 
 PLAN = CUR / "agent-plan.json"
@@ -51,12 +58,13 @@ MODELS = {
     "deep": {"model": "sonnet", "effort": "high"},       # specialists, configuration, privacy
     "inventory": {"model": "sonnet", "effort": "high"},
     "critical": {"model": "opus", "effort": "medium"},   # risky code, shared controls, risky changes
-    "verify": {"model": "opus", "effort": "medium"},     # judges every candidate
+    "group": {"model": "opus", "effort": "medium"},      # findings into rated root causes
+    "prove": {"model": "sonnet", "effort": "high"},      # is this one claim true?
 }
 # Dollars per agent at list price: (small, large). Large is a measured full audit of
 # about 235K lines, small one of 2.5K lines. Between them it grows with the lines the
 # agent is given. Two runs: good for an order of magnitude only.
-COST = {"reader": (0.5, 3.0), "functions": (1.1, 4.0), "critical": (0.7, 2.9), "deep": (0.4, 3.0), "inventory": (0.3, 1.0), "verify": (0.9, 2.2), "gap": (0.35, 1.7),
+COST = {"reader": (0.5, 3.0), "functions": (1.1, 4.0), "critical": (0.7, 2.9), "deep": (0.4, 3.0), "inventory": (0.3, 1.0), "gap": (0.35, 1.7),
         "config": (0.45, 2.0), "privacy": (0.45, 1.9)}
 AREA_FULL, REPO_FULL = 40000, 200000  # lines at which the large price is reached
 CHUNK_UNITS = 500  # functions one agent answers for
@@ -130,7 +138,7 @@ class Plan:
         part = lines / AREA_FULL if lines is not None else sum(self.loc.values()) / REPO_FULL
         return round(small + (large - small) * min(1, part), 2)
 
-    def add(self, aid, stage, role, areas, cats, suffix="", task="", cost=None, files=None, outputs=None, lines=None):
+    def add(self, aid, stage, role, areas, cats, suffix="", task="", cost=None, files=None, outputs=None, lines=None, usd=None):
         if any(a["id"] == aid for a in self.doc["agents"]):
             die(f"agent id {aid} is already in the plan")
         m = self.models[role]
@@ -139,7 +147,7 @@ class Plan:
         self.doc["agents"].append({
             "id": aid, "stage": stage, "role": role, "model": m.get("model"), "effort": m.get("effort"),
             "areas": areas, "categories": cats, "suffix": suffix, "outputs": outputs,
-            "estimated_cost": self.price(cost or role, areas, files, lines), "prompt": f"prompts/{aid}.md"})
+            "estimated_cost": round(usd, 2) if usd is not None else self.price(cost or role, areas, files, lines), "prompt": f"prompts/{aid}.md"})
         root = os.getcwd()
         lines = [f"Read {root}/.claude-audit/current/brief.md and follow it exactly.", f"Agent id: {aid}"]
         if areas:
@@ -316,7 +324,8 @@ def plan_full(plan, P, parts, cats, a, profile):
                  task=PRIVACY_TASK.format(skill=SKILL))
     if not a.categories:
         total = sum(p.get("loc") or 0 for p in parts)
-        plan.doc["later"] = round(COST["critical"][0] * (0 if small else min(RISKY_MAX, 1 + total // 40000)) + COST["verify"][0] * (2 + total // 10000), 2)
+        plan.doc["later"] = round(COST["critical"][0] * (0 if small else min(RISKY_MAX, 1 + total // 40000))
+                                  + group_price(n := min(1500, total // 60)) + prove_price(n * 0.4), 2)
 
 
 def plan_update(plan, P, cats, a, profile):
@@ -448,32 +457,71 @@ guaranteed before and what it guarantees now: `git diff` against the commit in .
 (`baseline_commit`), or against the commit named beside the file. Then check the callers: is any of them now unprotected, or protected by less? Sample by kind of
 caller, not alphabetically, and say how many you checked out of how many."""
 
-JUDGE_TASK = """You decide what goes into the report. Other agents reported the candidates below; you did not write them.
-Someone has to act on the result, so a long list of small points is a failure, and so is a dropped real flaw.
-Read .claude-audit/current/judge-in-{n}.json. For every entry in `candidates`, read the code it cites and the path to it, then answer:
-1. **Is it real?** Try to disprove it: look for the control that stops it, a caller that cannot supply the input, a setting that turns
-   it off. "refuted" only when the code is right or the input cannot get there in any setup. If the code is wrong and only a control
-   elsewhere stops the attack, it is real: "partial", with `protected_by` (the control and its file:line).
-2. **Is it a repeat?** When another entry, in `candidates` or in `others`, is the same mistake with the same fix, set `same_as` to the
-   id of the best one, and judge only that one fully. Two different mistakes at one place are not repeats.
-3. **Is it worth fixing?** `list` "main": a competent maintainer who hears of it would change the code, because a realistic person gains
-   something they should not have, or because an unsafe default or missing protection will hurt when circumstances change. That a
-   control stops it today is no reason against "main". `list` "appendix": true, but hardening, a matter of taste, a consequence
-   nobody would notice, or a guess about what the owner wants.
-Write .claude-audit/current/verdicts-{n}.json, a list with one entry per candidate:
-{{"id", "attacked": "confirmed|partial|refuted", "same_as": id or null, "list": "main|appendix", "proposed_severity",
-"preconditions", "postconditions", "protected_by", "why": "at most 300 characters", "refutation_scope": "for refuted: what you examined"}}
-`preconditions` and `postconditions` only for MEDIUM and above, in the words of {skill}/lib/capability-lexicon.md, the grammar part.
-Severity: HIGH and CRITICAL only when an anonymous person or an ordinary user gains something serious. Do not lower one because it is
-hard to exploit; write the difficulty as a precondition.
-{more}Reply in under 100 words: counts, the worst flaws, anything you could not decide."""
+SCALE = """   - critical: an anonymous person or an ordinary user directly runs code, reads or changes everybody's data, or takes over any account.
+   - high: the same, but it takes a staff role, one extra fact or a likely mistake; or an ordinary user gets at data that is clearly not theirs.
+   - medium: a real gain that is limited in size or needs luck, time or a second flaw.
+   - low: helps an attacker a little, or is a missing extra layer.
+   Rate what the attacker gets, not the flaw type. A flaw that depends on a setting is rated by the setting in the code, not by hope."""
 
-JUDGE_MORE = """`unsure` holds places the first readers could not decide, and `scanner_hits` what the scanners said, mostly wrong or already
-reported. File what is real, serious enough for "main" and not yet reported in .claude-audit/current/phase-05-judge-{n}.jsonl, one
-JSON object per line: {{"file", "line", "cwe", "severity", "title", "description", "suggested_fix"}}. An empty file when there is nothing.
-Then write the empty file .claude-audit/current/phase-05-judge-{n}.done.
+GROUP_TASK = """You sort findings into root causes, for the owner of this application. Reviewers reported the findings; you did not write them.
+The owner reads your result and decides per root cause: fix now, later, or accept. Agents then repair the single findings underneath, so
+every finding must stay reachable. You drop nothing: whether a finding is true is checked by others afterwards.
+Read .claude-audit/current/group-in-{n}.json, all of `candidates`.
+1. **One entry per root cause.** Findings belong together when one decision covers them: the same mistake in several places, or several
+   faults that open the same door. "Password hashes are part of every user record that is returned" is one entry with all its places. Do
+   not join findings only because they share a file or a flaw type, and never let a serious flaw disappear in an entry about something
+   smaller: name it in `attack`, or give it its own entry. When two flaws together give an attacker something serious, say so and rate that.
+2. **Every id of `candidates` is in exactly one entry.** Small points go together in entries that say what they have in common.
+   `root_causes` holds entries that exist already: to add to one, repeat its `id`.
+3. **Rate each entry twice.** Open the code wherever the text does not settle it. `today`: as the code and its default settings are.
+   `without_guardrail`: if the control that stops it now (a secret, a role check, a setting) fell away.
+{scale}
+4. **Order** the entries by what the owner should do first.
+5. **Repeats.** When reports in one entry describe the very same mistake at the same place, or the same mistake with the same fix, list
+   them in `repeats`: the id of the best one, and the ids that say the same. Two different mistakes at one place are not repeats.
+{more}Write .claude-audit/current/groups-{n}.json, a JSON list in that order:
+{{"id": only for an entry that exists already, "title": "the root cause in plain words, at most 120 characters", "today": "critical|high|medium|low",
+"without_guardrail": "critical|high|medium|low", "attack": "who does what and gets what, at most 300 characters", "fix": "at most 300
+characters; point to a safe version in this code if there is one", "ids": [...], "repeats": {{"best id": ["same one", ...]}}}}
+Then check with a script that every id is there exactly once, and that you invented none. merge-findings.py checks it again.
+Reply in under 100 words: how many entries, the worst ones, anything you could not decide."""
+
+GROUP_MORE = """6. **Loose ends, before you sort.** `unsure` holds places the first readers could not decide, and `scanner_hits` what the scanners said, mostly
+   wrong or already reported. Look at each in the code. Write what is real and not yet reported to
+   .claude-audit/current/phase-05-group-{n}.jsonl, one JSON object per line: {{"file", "line", "cwe", "severity", "title", "description",
+   "suggested_fix"}}, or leave that file empty. Then write the empty file .claude-audit/current/phase-05-group-{n}.done. The first line
+   gets the id group-{n}:0001, the next group-{n}:0002: put those ids in your entries too.
 """
-JUDGE_SIZE = 60  # candidates one agent judges
+GROUP_SIZE = 400  # findings one agent sorts
+
+PROVE_TASK = """Prove or disprove claims about this code. Other reviewers made them; you did not. Nothing needs to be run.
+Read .claude-audit/current/prove-in-{n}.json: root causes, each with its `findings`. For every finding read the cited lines, the callers
+and everything on the path, then decide `attacked`:
+- "confirmed": the code does what the claim says. For a missing protection: it is missing, and that allows what the claim says.
+- "partial": the code is wrong, but one control elsewhere stops the attack today, or nothing can reach the code today. Name it with its
+  file:line in `protected_by`.
+- "refuted": only when the code is right, or the input cannot get there in any setup. `refutation_scope` says what you examined and names
+  the lines that stop it.
+- "unsure": the code alone does not settle it. `why` says which fact is missing and who knows it.
+That only a privileged person can do it, that it is minor, or that it looks intended does not disprove a claim: it is confirmed, with a
+lower rating. Judge the claim as written, not a neighbouring problem.
+Rate what holds with `proposed_severity`; for "partial", what an attacker gets once the control is gone:
+{scale}
+Write .claude-audit/current/verdicts-{n}.json, a list with one entry per finding:
+{{"id", "attacked": "confirmed|partial|refuted|unsure", "proposed_severity": "CRITICAL|HIGH|MEDIUM|LOW", "protected_by", "refutation_scope",
+"why": "at most 300 characters: who does what, through which lines, and gains what"}}
+and one per root cause, {{"id": "RC-...", "proposed_severity", "why"}}: how bad it is today after what you read. Change the rating it has
+(`today`) only for a fact you can name in `why`.
+Reply in under 80 words: counts, and what you disproved."""
+PROVE_SIZE = 40  # findings one agent checks
+
+
+def group_price(n):
+    return 0.6 + 0.005 * n
+
+
+def prove_price(n):
+    return 0.1 + 0.03 * n if n else 0
 
 
 def risky_units(P, scope="", only=None):
@@ -535,15 +583,24 @@ def inspect(plan):
                  lines=sum(u["lines"] for u in g))
 
 
-def judge(plan):
-    """Is it real, is it a repeat, is it worth fixing? For everything new."""
-    rows, _ = read_jsonl(CUR / "phase-07-findings-annexed.jsonl")
-    given = {r["id"] for f in CUR.glob("judge-in-*.json") for r in read_json(f, {}).get("candidates") or []}
-    live = [r for r in rows if r["category"] != "methodology" and r["evidence_class"] in ("agent_judgement", "external_scanner")
-            and r.get("attacked") != "refuted" and r["run_status"] != "closed"]
-    todo = [r for r in live if r["run_status"] == "new" and not r.get("attacked") and not r["id"].startswith("judge-")
+def open_rows():
+    """Findings that still count, without audit notes and leads."""
+    return [r for r in read_jsonl(CUR / "phase-07-findings-annexed.jsonl")[0] if r["category"] != "methodology"
+            and r["evidence_class"] in ("agent_judgement", "external_scanner") and r.get("attacked") != "refuted"
+            and r["run_status"] in ("new", "open", "reopened")]
+
+
+def handed_out(pattern):
+    return {r["id"] for f in CUR.glob(pattern) for r in read_json(f, {}).get("candidates") or []}
+
+
+def group(plan):
+    """Which root causes are behind the findings? Everything that has none yet gets one."""
+    roots = [x for x in read_json(CUR / "root-causes.json", []) if not x.get("auto")]
+    have, given = {x["id"] for x in roots}, handed_out("group-in-*.json")
+    todo = [r for r in open_rows() if r.get("root_cause") not in have and not r["id"].startswith("group-")
             and not given & {r["id"], *(r.get("aliases") or [])}]
-    first = 1 + sum(a["stage"] == "judge" for a in plan.doc["agents"])
+    first = 1 + sum(a["stage"] == "group" for a in plan.doc["agents"])
     extra = first == 1 and read_json(CUR / "phase-00-profile.json", {}).get("size") == "small" and plan.doc["mode"] in ("full", "update")
     unsure, hits = [], []
     if extra:  # on a large project the second look decides the questions, and the lead the scanner hits
@@ -556,22 +613,61 @@ def judge(plan):
             print(f"note: only the first 150 of {len(hits)} scanner hits are passed on; read the rest yourself")
     if not todo and not unsure and not hits:
         return
-    todo.sort(key=lambda r: (r["file"], r["line"]))  # repeats land in the same hands
-    n_agents = max(1, math.ceil(len(todo) / JUDGE_SIZE))
+    # one root cause mostly has one kind of flaw, so its findings land in the same hands
+    todo.sort(key=lambda r: (r["category"], r["cwe"], r["file"], r["line"]))
+    n_agents = max(1, math.ceil(len(todo) / GROUP_SIZE))
     size = math.ceil(len(todo) / n_agents) or 1
-    keep = ("id", "severity", "file", "line", "cwe", "category", "title", "description", "sibling_sites", "protected_by", "preconditions",
-            "postconditions", "notes", "confidence")
+    if n_agents > 1:
+        print(f"note: {len(todo)} findings are more than one agent sorts, so {n_agents} do; a cause split between them appears twice")
+    keep = ("id", "severity", "file", "line", "cwe", "category", "title", "description", "sibling_sites", "protected_by", "notes")
     for i in range(n_agents):
         n, mine = first + i, todo[i * size:(i + 1) * size]
-        ids, more = {r["id"] for r in mine}, extra and i == 0
+        more = extra and i == 0
         doc = {"candidates": [{k: r[k] for k in keep if r.get(k)} for r in mine],
-               "others": [{k: r[k] for k in ("id", "file", "line", "cwe", "title")} for r in live if r["id"] not in ids]}
+               "root_causes": [{k: x.get(k) for k in ("id", "title", "today", "without_guardrail")} for x in roots]}
         if more:
             doc.update(unsure=unsure, scanner_hits=hits[:150])
-        write_json(CUR / f"judge-in-{n}.json", doc)
-        plan.add(f"judge-{n}", "judge", "verify", [], [], lines=min(SMALL_LOC, sum(plan.loc.values())) if plan.loc else None,
-                 outputs=[f"verdicts-{n}.json"] + ([f"phase-05-judge-{n}.jsonl"] if more else []),
-                 task=JUDGE_TASK.format(n=n, skill=SKILL, more=JUDGE_MORE.format(n=n) if more else ""))
+        write_json(CUR / f"group-in-{n}.json", doc)
+        plan.add(f"group-{n}", "group", "group", [], [], usd=group_price(len(mine)) + 0.01 * (len(unsure) + len(hits[:150])) * more,
+                 outputs=[f"groups-{n}.json"] + ([f"phase-05-group-{n}.jsonl"] if more else []),
+                 task=GROUP_TASK.format(n=n, scale=SCALE, more=GROUP_MORE.format(n=n) if more else ""))
+
+
+def unchecked(rest):
+    """[(root cause, its findings nobody checked)], serious causes only unless `rest`."""
+    given, out = handed_out("prove-in-*.json"), []
+    rows = [r for r in open_rows() if r.get("attacked") in (None, "not_attempted") and r["id"] not in given]
+    for x in read_json(CUR / "root-causes.json", []):
+        mine = [r for r in rows if r.get("root_cause") == x["id"]]
+        if mine and (rest or {x["today"], x["without_guardrail"]} & SERIOUS):
+            out.append((x, mine))
+    return out
+
+
+def prove(plan, rest):
+    """Is it true? By default for serious root causes only: that is where a wrong answer costs most."""
+    batches, size = [], PROVE_SIZE
+    for x, mine in unchecked(rest):
+        for i in range(0, len(mine), PROVE_SIZE):
+            part = mine[i:i + PROVE_SIZE]
+            if size + len(part) > PROVE_SIZE:
+                batches.append([])
+                size = 0
+            batches[-1].append((x, part))
+            size += len(part)
+    first = 1 + sum(a["stage"] == "prove" for a in plan.doc["agents"])
+    keep = ("id", "severity", "file", "line", "cwe", "title", "description", "sibling_sites", "protected_by")
+    for n, batch in enumerate(batches, first):
+        write_json(CUR / f"prove-in-{n}.json", {
+            "root_causes": [{**{k: x.get(k) for k in ("id", "title", "today", "without_guardrail", "attack")},
+                             "findings": [{k: r[k] for k in keep if r.get(k)} for r in part]} for x, part in batch],
+            "candidates": [{"id": r["id"]} for _, part in batch for r in part]})
+        plan.add(f"prove-{n}", "prove", "prove", [], [], usd=prove_price(sum(len(p) for _, p in batch)),
+                 outputs=[f"verdicts-{n}.json"], task=PROVE_TASK.format(n=n, scale=SCALE))
+    left = [] if rest else unchecked(True)
+    left = [(x, m) for x, m in left if not {x["today"], x["without_guardrail"]} & SERIOUS]
+    if left:
+        print(f"note: {sum(len(m) for _, m in left)} findings in {len(left)} less serious root causes stay unchecked for now")
 
 
 def main():
@@ -590,7 +686,9 @@ def main():
     g.add_argument("--role", choices=list(MODELS), default="deep")
     g.add_argument("--task", required=True, help="file with the project-specific task text")
     sub.add_parser("inspect", help="a second look at risky code and open questions")
-    sub.add_parser("judge", help="what is real, a repeat, worth fixing")
+    sub.add_parser("group", help="which root causes are behind the findings")
+    v = sub.add_parser("prove", help="is it true? For the findings of serious root causes")
+    v.add_argument("--rest", action="store_true", help="for all findings nobody checked yet")
     sub.add_parser("show")
     a = ap.parse_args()
 
@@ -643,8 +741,10 @@ def main():
         before = len(plan.doc["agents"])
         if a.cmd == "inspect":
             inspect(plan)
-        elif a.cmd == "judge":
-            judge(plan)
+        elif a.cmd == "group":
+            group(plan)
+        elif a.cmd == "prove":
+            prove(plan, a.rest)
         if a.cmd != "show":
             print("start these: " + ", ".join(x["id"] for x in plan.doc["agents"][before:]) if len(plan.doc["agents"]) > before
                   else "nothing left to check")

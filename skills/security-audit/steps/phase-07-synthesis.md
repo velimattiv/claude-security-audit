@@ -10,7 +10,8 @@ python3 "$SKILL_DIR/lib/finish-audit.py"
 
 Between the two:
 
-1. **Duplicates.** Read `possible-duplicates.json`. Two rows are one finding when
+1. **Duplicates.** The sorting agent names repeats itself. Only when a pair it left
+   apart is clearly one: read `possible-duplicates.json`. Two rows are one finding when
    the same fix closes both. Write `duplicates.json`:
    `[{"keep": id, "drop": [ids], "why": "..."}]` and merge again. `keep` can be a
    finding from the last audit that was filed again under another title. In the best
@@ -31,6 +32,11 @@ hand, and do not edit them afterwards: change the input and run it again.
   (§7.8 described a copy of everything, which flooded one project's GitHub list
   with thousands of alerts).
 - No SBOM, CVSS, EPSS or KEV step unless the user asks (`--with sbom,grype`).
+- **The report starts with root causes** (`root-causes.json`), not single findings. The
+  rating an agent gave a root cause, with its combinations in view, is the upper limit
+  for the findings under it. The attack-path rules below can raise a finding up to that
+  limit, or freely when no agent weighed its root cause. In a measured run they had made
+  a login timing difference critical.
 - The report has its own shorter structure. `lib/report-template.md` keeps the
   reasons behind it: never mix evidence classes in one band, never drop a gap.
 - Fingerprints are derived from the flagged line's text instead of its number.
@@ -47,7 +53,7 @@ and a SARIF 2.1.0 file.
 
 **Inputs.**
 - `phase-04-scanners/*.slim.json` (all scanner output)
-- `scanner-findings.jsonl`, `verdicts-*.json`, `phase-05-known-*.json`
+- `scanner-findings.jsonl`, `groups-*.json`, `verdicts-*.json`, `phase-05-known-*.json`
 - `phase-05-*.jsonl` (all deep-dive category findings)
 - `phase-06-config.json`, `phase-06-asvs.jsonl`, etc.
 - `phase-06-egress.jsonl` (Authorized-Egress reconciliation findings, §6.19)

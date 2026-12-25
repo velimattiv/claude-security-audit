@@ -6,7 +6,8 @@ phase-07-report.md, findings.json and findings.sarif beside it. The lead may
 add report-summary.md: a few plain sentences that open the report.
 
 findings.sarif holds only what is worth tracking: live findings, LOW and above,
-CONFIRMED or LIKELY. Raw scanner output, leads, disputed and accepted findings
+that a second agent confirmed, and serious ones also without that. Raw scanner
+output, leads, open questions, disputed, accepted and unchecked smaller findings
 stay out of it, so an upload never floods an alert list.
 """
 import re
@@ -15,7 +16,7 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from audit_common import (is_minor, is_protected, CUR, RANK, SEVERITIES, git, now, read_json, read_jsonl, severity,  # noqa: E402
+from audit_common import (is_protected, CUR, SERIOUS, RANK, SEVERITIES, git, now, read_json, read_jsonl, severity,  # noqa: E402
                           version, write_json, write_text)
 
 SCORE = {"CRITICAL": "9.0", "HIGH": "7.0", "MEDIUM": "5.0", "LOW": "3.0", "INFO": "0.0"}
@@ -50,7 +51,7 @@ def counts(rows):
 def route(rows):
     """Every row lands in exactly one place."""
     out = {k: [] for k in ("annexed", "closed", "disputed", "leads", "accepted", "open_questions", "governance",
-                           "minor", "scanner", "protected", "judgement")}
+                           "scanner", "protected", "judgement")}
     for r in rows:
         if r.get("annexed_to"):
             k = "annexed"
@@ -64,8 +65,6 @@ def route(rows):
             k = "accepted"
         elif r["evidence_class"] == "governance":
             k = "governance"
-        elif is_minor(r):
-            k = "minor"
         elif r["evidence_class"] == "external_scanner":
             k = "scanner"
         elif is_protected(r):
@@ -117,6 +116,42 @@ def bands(rows):
     return out
 
 
+def causes(rows):
+    """[(root cause, its findings)], the first to fix first. Only causes that still have a finding."""
+    out = []
+    for x in read_json(CUR / "root-causes.json", []):
+        mine = sort([r for r in rows if r.get("root_cause") == x["id"]])
+        if mine:
+            out.append((x, mine))
+    return out
+
+
+def checked(mine):
+    n = sum(r.get("attacked") in ("confirmed", "partial") for r in mine)
+    return "yes" if n == len(mine) else f"{n} of {len(mine)}" if n else "not yet"
+
+
+def cause_table(rows, start=1):
+    return ["| # | Today | Without the guardrail | Root cause | Findings | Checked | ID |", "|---|---|---|---|---|---|---|",
+            *[f"| {i} | {x['today']} | {x['without_guardrail']} | {cell(x['title'])} | {len(mine)} | {checked(mine)} | `{x['id']}` |"
+              for i, (x, mine) in enumerate(rows, start)], ""]
+
+
+def cause_block(i, x, mine):
+    out = [f"### {i}. {cell(x['title'])}\n", f"`{x['id']}` · **{x['today']}** today, {x['without_guardrail']} without the guardrail · "
+           f"checked: {checked(mine)}\n"]
+    if x.get("attack"):
+        out.append(f"**Attack:** {cell(x['attack'])}\n")
+    if x.get("rerated"):
+        out.append(f"**After checking:** {cell(x['rerated'])}\n")
+    if x.get("fix"):
+        out.append(f"**Fix:** {cell(x['fix'])}\n")
+    for r in mine:
+        shield = f" Stopped today by: {cell(r['protected_by'])}." if r.get("protected_by") else ""
+        out.append(f"- {severity(r)}: {cell(r['title'])}, {places(r)}{'' if len(mine) > 30 else shield} (`{r['id']}`)")
+    return out + [""]
+
+
 def governance_rows():
     f = CUR / "phase-07-governance.jsonl"
     return read_jsonl(f)[0] if f.exists() else []
@@ -132,7 +167,7 @@ def report(b, plan):
     diff = mode in ("diff", "fix-check")
     if diff:  # a change is judged on what it did, not on what was there before
         live = [r for r in b["judgement"] + b["scanner"] if r.get("run_status") in ("new", "reopened")]
-        old = [r for r in b["judgement"] + b["scanner"] + b["open_questions"] + b["protected"] + b["minor"] if r.get("run_status") == "open"]
+        old = [r for r in b["judgement"] + b["scanner"] + b["open_questions"] + b["protected"] if r.get("run_status") == "open"]
         rechecked = {k.get("fingerprint") for k in read_json(CUR / "known-findings.json", {"findings": []})["findings"]
                      if k.get("recheck")}
         old = [r for r in old if r["fingerprint"] in rechecked]
@@ -140,7 +175,8 @@ def report(b, plan):
         live, old = b["judgement"] + b["scanner"], []
     questions = [r for r in b["open_questions"] if not diff or r.get("run_status") == "new"]
     shielded = [r for r in b["protected"] if not diff or r.get("run_status") in ("new", "reopened")]
-    minor = [r for r in b["minor"] if not diff or r.get("run_status") in ("new", "reopened")]
+    roots = causes(live + shielded + questions)
+    first = [c for c in roots if c[0]["today"] in SERIOUS]
     n = Counter(r.get("run_status") for r in live)
     W = ["# Security Audit Report\n",
          f"**Project:** {prof.get('project_name') or Path.cwd().name}  ",
@@ -155,21 +191,32 @@ def report(b, plan):
         W += [f"> - {cell(g['title'])}" for g in failed] + [""]
     if (CUR / "report-summary.md").exists():
         W.append((CUR / "report-summary.md").read_text(encoding="utf-8").strip() + "\n")
-    W.append(f"- **Findings:** {len(live)}: {counts(live)}")
+    W.append(f"- **Root causes:** {len(roots)}, of which {len(first)} are critical or high today")
+    W.append(f"- **Findings behind them:** {len(live)}: {counts(live)}")
+    todo = [r for _, mine in roots for r in mine if checked([r]) != "yes"]
+    W.append(f"- **Checked by a second agent:** {sum(len(m) for _, m in roots) - len(todo)}; not checked yet: {len(todo)}")
     W.append(f"- **Compared with the last audit:** {n['new']} new, {n['reopened']} back again, {n['open'] + len(old)} still open, "
              f"{len(b['closed'])} closed, {len(b['accepted'])} accepted")
     W.append(f"- **How they were found:** {sum(r in b['judgement'] for r in live)} by a reviewer reading the code, "
              f"{sum(r in b['scanner'] for r in live)} by an external scanner")
-    W.append(f"- **Not counted:** {len(shielded)} unsafe but currently protected, {len(minor)} minor points in the appendix, {len(questions)} open questions, {len(b['disputed'])} disputed, {len(b['leads'])} unchecked leads")
+    W.append(f"- **Not counted:** {len(shielded)} unsafe but currently protected, {len(questions)} open questions, {len(b['disputed'])} disputed, {len(b['leads'])} unchecked leads")
     W.append(f"- **Not covered:** {len(gaps)} gaps, listed below" if gaps else "- **Not covered:** nothing known")
-    if gate.get("escalations"):
-        W.append(f"- **Raised because flaws combine into an attack path:** {gate['escalations']}")
-    if live:
-        W += ["\n### Fix order\n", "| # | Severity | Evidence | Finding | Location | ID |", "|---|---|---|---|---|---|"]
-        W += [f"| {i} | {severity(r)} | {r['evidence_class']} | {cell(r['title'])} | {at(r)} | `{r['id']}` |"
-              for i, r in enumerate(sort(live), 1)]
+    raised = sum(RANK[severity(r)] > RANK.get(r.get("severity_asserted"), 9) for r in live)
+    if raised:
+        W.append(f"- **Raised because flaws combine into an attack path:** {raised}")
+    if roots:
+        W += ["\n## Start here\n"]
+        if first:
+            W += ["What to deal with first, in this order. Decide per root cause: fix now, later, or accept.\n", *cause_table(first)]
+            for i, c in enumerate(first, 1):
+                W += cause_block(i, *c)
+        else:
+            W.append("Nothing is critical or high today.\n")
+        if len(roots) > len(first):
+            W += ["## The other root causes\n", "Real, but less urgent. Nothing was left out: look at the third column before you change or remove "
+                  "a control.\n", *cause_table(roots[len(first):], len(first) + 1)]
 
-    W.append("\n## Findings\n")
+    W += ["## Findings\n", "The single findings, for whoever fixes them. findings.json has the same list.\n"]
     if not live:
         W.append("No finding. That covers only what the coverage section says was reviewed.\n")
     a, s = [r for r in live if r in b["judgement"]], [r for r in live if r in b["scanner"]]
@@ -245,10 +292,6 @@ def report(b, plan):
         for f in sorted((CUR / "phase-06-stride").glob("*.md")) if (CUR / "phase-06-stride").is_dir() else []:
             W += ["", re.sub(r"^#+", "###", f.read_text(encoding="utf-8").strip(), flags=re.M)]
         W.append("")
-    if minor:
-        W += ["## Appendix: minor points\n", "True, but judged not worth a place in the list above. findings.json has the details.\n",
-              "| Rating | Point | Location |", "|---|---|---|"]
-        W += [f"| {severity(r)} | {cell(r['title'])} | {places(r)} |" for r in sort(minor)] + [""]
     agents = plan.get("agents") or []
     if agents:
         used = Counter((a["model"] or "harness default") + (f" ({a['effort']} effort)" if a.get("effort") else "") for a in agents)
@@ -265,15 +308,19 @@ def cwes(r):
 
 def fixlist(b, plan):
     keep = ("id", "fingerprint", "title", "description", "confidence", "category", "cwe", "also_cwe", "partition", "file", "line", "run_status",
-            "first_seen_at", "sibling_sites", "protected_by", "suggested_fix", "fix_confidence", "verification_probe", "attacked", "notes", "appendix")
+            "first_seen_at", "sibling_sites", "protected_by", "suggested_fix", "fix_confidence", "verification_probe", "attacked", "notes", "root_cause")
     rows = [{"severity": severity(r), "decided": r not in b["open_questions"], **{k: r[k] for k in keep if r.get(k) is not None}}
-            for r in sort(b["judgement"] + b["scanner"] + b["protected"] + b["open_questions"] + b["minor"])]
+            for r in sort(b["judgement"] + b["scanner"] + b["protected"] + b["open_questions"])]
+    roots = [{**{k: x.get(k) for k in ("id", "title", "today", "without_guardrail", "attack", "fix")}, "checked": checked(mine),
+              "findings": [r["id"] for r in mine]}
+             for x, mine in causes(b["judgement"] + b["scanner"] + b["protected"] + b["open_questions"])]
     write_json(CUR / "findings.json", {"generated_at": now(), "mode": plan.get("mode"),
-                                       "commit": (git("rev-parse", "HEAD") or "").strip(), "findings": rows})
+                                       "commit": (git("rev-parse", "HEAD") or "").strip(), "root_causes": roots, "findings": rows})
 
 
 def sarif(b):
-    live = sort([r for r in b["judgement"] + b["scanner"] if severity(r) != "INFO" and r.get("confidence") in ("CONFIRMED", "LIKELY")])
+    live = sort([r for r in b["judgement"] + b["scanner"] if severity(r) != "INFO" and r.get("confidence") in ("CONFIRMED", "LIKELY")
+                 and (checked([r]) == "yes" or r["evidence_class"] == "external_scanner" or RANK[severity(r)] >= RANK["HIGH"])])
     rules, results = {}, []
     for r in live:
         s = severity(r)
@@ -285,7 +332,7 @@ def sarif(b):
             "properties": {"security-severity": SCORE[s], "tags": ["security", f"external/cwe/{str(r.get('cwe')).lower()}"]}})
         text = r["description"] + (f"\n\nSuggested fix: {r['suggested_fix']}" if r.get("suggested_fix") else "")
         props = {k: r[k] for k in ("id", "category", "cwe", "also_cwe", "confidence", "evidence_class", "run_status", "first_seen_at",
-                                   "skill_self_leak", "owasp_ids") if r.get(k)}
+                                   "skill_self_leak", "owasp_ids", "root_cause") if r.get(k)}
         results.append({
             "ruleId": rid, "level": LEVEL[s], "message": {"text": f"{r['title']}\n\n{text}\n\n[SA-{r['fingerprint']}]"},
             "locations": [{"physicalLocation": {"artifactLocation": {"uri": r["file"]}, "region": {"startLine": r["line"]}}}],
@@ -309,7 +356,8 @@ def main():
     live = report(b, plan)
     fixlist(b, plan)
     n = sarif(b)
-    print(f"report: {len(live)} findings ({counts(live)}), {len(b['protected'])} protected, {len(b['minor'])} minor, {len(b['open_questions'])} open questions, {len(b['closed'])} closed | "
+    roots = read_json(CUR / "findings.json")["root_causes"]
+    print(f"report: {len(roots)} root causes, {sum(x['today'] in SERIOUS for x in roots)} critical or high today | {len(live)} findings ({counts(live)}), {len(b['protected'])} protected, {len(b['open_questions'])} open questions, {len(b['closed'])} closed | "
           f"SARIF: {n} results")
     return 0
 

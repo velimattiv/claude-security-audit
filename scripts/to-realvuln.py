@@ -8,8 +8,7 @@ JSON and matches on file, CWE and line. Each place in `sibling_sites` becomes a
 result of its own, because the benchmark labels every place. When reports of
 different types were joined into one finding, all its types are given at its own
 place; the scorer counts each type that matches nothing as an extra report. Open questions
-(`decided: false`) and the appendix are left out: the audit does not put them
-forward. Flaws behind a guardrail are included.
+(`decided: false`) are left out: the audit does not put them forward. Flaws behind a guardrail are included.
 See docs/BENCHMARKS.md for how to run a fair comparison.
 """
 import json
@@ -19,7 +18,7 @@ import sys
 def convert(doc):
     out, seen = [], set()
     for f in doc["findings"]:
-        if not f.get("decided", True) or f.get("appendix") or f["severity"] == "INFO":
+        if not f.get("decided", True) or f["severity"] == "INFO":
             continue
         places = [(f, cwe) for cwe in [f["cwe"], *(f.get("also_cwe") or [])]] + [(p, f["cwe"]) for p in f.get("sibling_sites") or []]
         for place, cwe in places:

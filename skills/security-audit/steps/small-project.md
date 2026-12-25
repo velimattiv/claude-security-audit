@@ -1,8 +1,8 @@
 # Small project (at most 12,000 lines)
 
 `prepare.py` printed SMALL. This page replaces workflow.md §2, §3 and §4 and the
-phase files. Do not read those. Two agents read all the code in different ways,
-and a judge decides what is real, what is a repeat and what is worth fixing.
+phase files. Do not read those. Two agents read all the code in different ways, one
+sorts what they found into root causes, and others check the serious ones.
 
 **You only run the steps.** Do not read the audited code, the findings or the
 scanner output, and do not sort or correct findings yourself. Everything you read
@@ -26,7 +26,10 @@ from the root of the audited repository.
    are done.
 4. **Join:** `python3 "$SKILL_DIR/lib/merge-findings.py"`. Exit 3 names output to
    send back to its agent, once. After that use `--final`.
-5. **Judge:** `python3 "$SKILL_DIR/lib/plan-agents.py" judge` when the scanners are
-   done, start the agents it names at once, wait, and join again. Once is enough.
-6. **Finish:** `python3 "$SKILL_DIR/lib/finish-audit.py"`. Read only the top of the
-   report, down to the fix order, and end as workflow.md §8 says.
+5. **Sort:** `python3 "$SKILL_DIR/lib/plan-agents.py" group` when the scanners are
+   done, start the agent it names, wait, and join again. This is the step where
+   findings become root causes. Nothing is dropped here.
+6. **Prove:** `python3 "$SKILL_DIR/lib/plan-agents.py" prove`, start the agents it
+   names at once, wait, and join again. It takes the serious root causes only.
+7. **Finish:** `python3 "$SKILL_DIR/lib/finish-audit.py"`. Read only the top of the
+   report, down to the table under "Start here", and end as workflow.md §8 says.

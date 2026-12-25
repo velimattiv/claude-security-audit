@@ -4,7 +4,7 @@
   baseline.py snapshot                  hash every file, at the start of an audit
   baseline.py changes --mode update     compare with the last audit
   baseline.py changes --mode diff --base origin/main
-  baseline.py decide --id ID --state accepted|deferred|false-positive
+  baseline.py decide --id ID-OR-ROOT-CAUSE --state accepted|deferred|false-positive
                      --reason TEXT [--owner NAME] [--until YYYY-MM-DD]
   baseline.py list                      open findings, and decisions
   baseline.py write                     save this run (finish-audit.py calls it)
@@ -35,7 +35,7 @@ CONFIG_RX = re.compile(r"(^|/)(nginx|caddy|apache|httpd)[^/]*$|\.config\.\w+$|(^
                        r"^\.github/workflows/|\.(tf|bicep|bicepparam)$|(^|/)(k8s|helm|deploy)/", re.I)
 # What a later run needs. The committed copy leaves descriptions out.
 PRUNED = ("id", "fingerprint", "title", "severity", "severity_asserted", "severity_computed", "confidence", "evidence_class",
-          "category", "cwe", "file", "line", "partition", "first_seen_at", "severity_history", "lifecycle", "rule_family", "line_hash", "accepted_hash", "protected_by", "also_cwe", "appendix")
+          "category", "cwe", "file", "line", "partition", "first_seen_at", "severity_history", "lifecycle", "rule_family", "line_hash", "accepted_hash", "protected_by", "also_cwe", "attacked", "root_cause")
 
 
 def pruned_path():
@@ -346,6 +346,7 @@ def save(doc):
     """Write both copies, through the credential gate."""
     small = {k: v for k, v in doc.items() if k not in ("refuted_retained", "closed", "config")}
     small["config"] = {}
+    small["root_causes"] = [{k: x[k] for k in ("id", "title", "today", "without_guardrail") if x.get(k)} for x in doc.get("root_causes") or []]
     # enough to say "back again" on another clone
     small["closed"] = [{k: f[k] for k in ("fingerprint", "id", "file", "cwe", "category", "title", "first_seen_at") if f.get(k)}
                        for f in doc.get("closed") or []]
@@ -444,6 +445,7 @@ def write():
         "partition_manifest": [{"kind": "dir", **{k: v for k, v in p.items() if k != "risk"}, "risk_score": risk_score(p)} for p in P.rows],
         "surface": surface, "keystone_files": keystones, "config": {},
         "findings_carryover": carry,
+        "root_causes": [x for x in read_json(CUR / "root-causes.json", []) if not x.get("auto") and x["id"] in {f.get("root_cause") for f in carry}],
         "refuted_retained": disputed + [f for f in old.get("refuted_retained") or []
                                         if f.get("fingerprint") not in {d["fingerprint"] for d in disputed} | carry_fps],
         "closed": [f for f in old.get("closed") or [] if f.get("fingerprint") not in carry_fps | {c["fingerprint"] for c in closed}] + closed,
@@ -466,26 +468,30 @@ def exact_now():
 
 
 def find(doc, key):
+    """One finding, or all open findings of a root cause."""
     hits = [f for f in doc["findings_carryover"] if key in (f.get("id"), f.get("fingerprint"))]
-    if len(hits) != 1:
+    if str(key).startswith("RC-"):
+        hits = [f for f in doc["findings_carryover"] if f.get("root_cause") == key and not is_accepted(f)]
+    if not hits or len(hits) > 1 and not str(key).startswith("RC-"):
         die(f"{len(hits)} open findings match {key!r}; see baseline.py list", 1)
-    return hits[0]
+    return hits
 
 
 def decide(a):
     doc = load()
-    f = find(doc, a.id)
+    hits = find(doc, a.id)
     if a.state != "false-positive":
         until = a.until
-        if RANK[severity(f)] >= RANK["HIGH"] and not (a.owner and until):
+        if any(RANK[severity(f)] >= RANK["HIGH"] for f in hits) and not (a.owner and until):
             die("a HIGH or CRITICAL finding needs --owner and --until", 1)
         if until and (parse_time(until) is None or parse_time(until) <= datetime.now(timezone.utc)):
             die("--until must be a date in the future, as YYYY-MM-DD", 1)
     log = doc["decisions"] + [{"fingerprint": f["fingerprint"], "state": a.state, "reason": a.reason[:400], "owner": a.owner,
                                "line_hash": f.get("line_hash"),
-                               "until": a.until if a.state != "false-positive" else None, "at": exact_now()}]
+                               "until": a.until if a.state != "false-positive" else None, "at": exact_now()} for f in hits]
     save(with_decisions(doc, log))
-    print(f"{f.get('id') or f['fingerprint']}: {a.state}" + (f" until {a.until}" if a.until else ""))
+    for f in hits:
+        print(f"{f.get('id') or f['fingerprint']}: {a.state}" + (f" until {a.until}" if a.until else ""))
 
 
 def show():
@@ -494,7 +500,7 @@ def show():
     for f in sorted(doc["findings_carryover"], key=lambda f: -RANK[severity(f)]):
         lc = f.get("lifecycle") or {}
         tag = f"{lc.get('kind') or 'accepted'} until {lc.get('expiry') or 'further notice'}" if is_accepted(f) else "open"
-        print(f"{severity(f):<8} {tag:<30} {known_id(f, twice)}  {f['file']}:{f.get('line')}  {f['title'][:80]}")
+        print(f"{severity(f):<8} {tag:<30} {f.get('root_cause') or '-':<12} {known_id(f, twice)}  {f['file']}:{f.get('line')}  {f['title'][:80]}")
     print(dict(Counter(severity(f) for f in doc["findings_carryover"] if not is_accepted(f))), "open")
 
 

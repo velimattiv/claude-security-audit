@@ -4,6 +4,7 @@
 Reads the plan, phase-05 and phase-06 files, scanner-findings.jsonl, verdicts,
 statuses of known findings, and the baseline. Writes:
   phase-07-findings-annexed.jsonl   every row, one per flaw
+  root-causes.json                  what is behind them, the first to fix first
   coverage-gaps.json                what nobody reviewed, and why
   possible-duplicates.json          pairs for the lead to judge
 
@@ -15,6 +16,7 @@ Exit 3: some files are missing or invalid and can still be repaired. Send them
 back to their agent, or rerun with --final to record them as gaps.
 """
 import argparse
+import hashlib
 import re
 import subprocess
 import sys
@@ -22,7 +24,7 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from audit_common import (CUR, LIB, RANK, SEVERITIES, Partitions, file_lines, fingerprint, git, identity, is_protected, line_hash, load_sibling,  # noqa: E402
+from audit_common import (CUR, LIB, RANK, SCALE, SEVERITIES, Partitions, file_lines, fingerprint, git, identity, is_protected, line_hash, load_sibling,  # noqa: E402
                           norm_path, now, read_json, read_jsonl, write_json, write_jsonl)
 
 NEEDED = ("id", "severity", "category", "partition", "file", "line", "cwe", "title")
@@ -58,6 +60,18 @@ class Merge:
 
     def gap(self, what, why, areas=()):
         self.gaps.append({"what": what, "why": why, "areas": sorted(areas)})
+
+    @staticmethod
+    def groups():
+        """(agent number, entry) from the sorting agents, in their order. Broken parts of an entry are left out."""
+        for f in sorted(CUR.glob("groups-*.json"), key=lambda f: int(re.sub(r"\D", "", f.stem) or 0)):
+            got = read_json(f, [])
+            for x in got if isinstance(got, list) else []:
+                if isinstance(x, dict) and str(x.get("title") or x.get("id") or "").strip():
+                    ids, rep = x.get("ids"), x.get("repeats")
+                    yield f.stem, {**x, "ids": [i for i in ids if isinstance(i, str)] if isinstance(ids, list) else [],
+                                   "repeats": {k: [i for i in v if isinstance(i, str)] for k, v in rep.items() if isinstance(v, list)}
+                                   if isinstance(rep, dict) else {}}
 
     # --- did every agent deliver? ---------------------------------------
     def check_outputs(self):
@@ -107,13 +121,21 @@ class Merge:
             if left:
                 self.repair.append(f"inspect-{n}: {len(left)} places have no answer in inspect-out-{n}.json: {', '.join(left[:5])}")
                 self.gap(f"second look inspect-{n}", f"no answer for {len(left)} places, such as {', '.join(left[:8])}")
-        for f in sorted(CUR.glob("judge-in-*.json")):
-            n = f.stem.removeprefix("judge-in-")
+        told = {i for _, x in self.groups() for i in x["ids"]} | {
+            i for _, x in self.groups() for best, same in x["repeats"].items() for i in [best, *same]}
+        for f in sorted(CUR.glob("group-in-*.json")):
+            left = [r["id"] for r in read_json(f)["candidates"] if r["id"] not in told]
+            if left:
+                n = f.stem.removeprefix("group-in-")
+                self.repair.append(f"group-{n}: {len(left)} findings are in no entry of groups-{n}.json: {', '.join(left[:5])}")
+                self.gap(f"sorting, group-{n}", f"{len(left)} findings have no root cause, such as {', '.join(left[:8])}; each stands on its own")
+        for f in sorted(CUR.glob("prove-in-*.json")):
+            n = f.stem.removeprefix("prove-in-")
             told = {v.get("id") for v in read_json(CUR / f"verdicts-{n}.json", []) or []}
             left = [r["id"] for r in read_json(f)["candidates"] if r["id"] not in told]
             if left:
-                self.repair.append(f"judge-{n}: {len(left)} candidates have no verdict in verdicts-{n}.json: {', '.join(left[:5])}")
-                self.gap(f"judging, judge-{n}", f"no verdict on {len(left)} findings, such as {', '.join(left[:8])}; they stay in the main list")
+                self.repair.append(f"prove-{n}: {len(left)} findings have no verdict in verdicts-{n}.json: {', '.join(left[:5])}")
+                self.gap(f"checking, prove-{n}", f"no verdict on {len(left)} findings, such as {', '.join(left[:8])}; they stay, unchecked")
         never = defaultdict(list)
         for (area, cat) in planned:
             if (area, cat) not in done:
@@ -133,7 +155,7 @@ class Merge:
             if not f.exists() or not f.stat().st_size:
                 continue
             got, problems = read_jsonl(f)
-            plain = f.name.startswith(("phase-05-read-", "phase-05-judge-"))
+            plain = f.name.startswith(("phase-05-read-", "phase-05-group-"))
             if plain:  # these agents report the flaw only; the bookkeeping fields are filled in here
                 got = self.complete(got, f.stem.removeprefix("phase-05-"))
                 if not problems:
@@ -272,8 +294,7 @@ class Merge:
         by = {r["id"]: r for r in out}
         alias = {a: r for r in out for a in r.get("aliases") or []}
         known = {f.get("id") for f in (self.base or {}).get("findings_carryover") or []}
-        judged = [{"keep": v["same_as"], "drop": [v["id"]]} for f in sorted(CUR.glob("verdicts-*.json")) for v in read_json(f, []) or []
-                  if v.get("id") and v.get("same_as") and v["same_as"] != v["id"]]
+        judged = [{"keep": best, "drop": [i for i in same if i != best]} for _, x in self.groups() for best, same in x["repeats"].items()]
         for d in read_json(CUR / "duplicates.json", []) + judged:
             keep = by.get(d["keep"]) or alias.get(d["keep"])
             for x in d["drop"]:
@@ -282,10 +303,10 @@ class Merge:
                     self.same[x] = d["keep"]  # a known finding, found again under another title
                     continue
                 if keep is None or drop is None or drop is keep:
-                    print(f"note: duplicates.json: {d['keep']} / {x} not found or already joined")
+                    print(f"note: repeats: {d['keep']} / {x} not found or already joined")
                     continue
                 if keep["cwe"] != drop["cwe"] and (keep["file"] != drop["file"] or abs(keep["line"] - drop["line"]) > 10):
-                    print(f"note: duplicates.json: {d['keep']} / {x} are different kinds of flaws in different places; both stay")
+                    print(f"note: repeats: {d['keep']} / {x} are different kinds of flaws in different places; both stay")
                     continue
                 self.fold(keep, drop)
                 out.remove(drop)
@@ -314,10 +335,9 @@ class Merge:
         by.update({a: r for r in rows for a in r.get("aliases") or [] if a not in by})
         for f in [*sorted(CUR.glob("verdicts-*.json")), CUR / "lead-verdicts.json"]:
             for v in read_json(f, []) or []:
+                if str(v.get("id")).startswith("RC-"):
+                    continue  # about a root cause, see root_causes()
                 r = by.get(v.get("id"))
-                if r is not None and v.get("same_as") and v["id"] != r["id"]:
-                    self.heard.add(v["id"])  # a repeat: the verdict on the one it repeats counts
-                    continue
                 if r is None:
                     if last and v.get("id") not in self.heard:
                         print(f"note: {f.name}: no finding {v.get('id')}")
@@ -327,15 +347,13 @@ class Merge:
                 if a == "refuted" and not str(v.get("refutation_scope") or "").strip():
                     self.gap(f"verdict on {r['id']}", "called refuted without saying what was examined; kept as a finding")
                     a = "partial"
+                if a == "unsure":  # true or not depends on a fact outside the code: a question for the owner
+                    a, r["confidence"] = "partial", "POSSIBLE"
                 if a not in ("confirmed", "partial", "refuted"):
                     continue
                 r["attacked"] = a
                 why = str(v.get("why") or "")
                 r["notes"] = f"Independent check: {why}"[:400]
-                if v["id"] == r["id"] or not v.get("same_as"):
-                    r["appendix"] = v.get("list") == "appendix"
-                    if not r["appendix"]:
-                        del r["appendix"]
                 if a == "partial" and v.get("protected_by"):
                     r["protected_by"] = str(v["protected_by"])[:300]
                 for k in ("preconditions", "postconditions"):
@@ -416,8 +434,9 @@ class Merge:
                     cur["id"] = f["id"]
                 cur["fingerprint"], cur["run_status"] = fp, "open"
                 cur["first_seen_at"] = f.get("first_seen_at") or base.get("created_at")
-                if f.get("appendix"):
-                    cur["appendix"] = True
+                for k in ("root_cause", "attacked"):
+                    if f.get(k) and f[k] != "refuted":
+                        cur.setdefault(k, f[k])
                 cur["severity_history"] = (f.get("severity_history") or []) + (cur.get("severity_history") or [])
                 if RANK[cur["severity"]] < RANK[sev] and not any(h["run_id"] == self.run for h in cur["severity_history"]):
                     cur["severity"] = sev  # a lower rating needs a reason, and nobody gave one
@@ -494,6 +513,80 @@ class Merge:
             row["first_seen_at"] = f["first_seen_at"]
         return row
 
+    # --- what is behind them ----------------------------------------------------
+    def root_causes(self, rows):
+        """Every open finding belongs to one root cause. The sorting agents name and rate them, a script fills the holes."""
+        def rating(value, other):
+            return value if value in SCALE else other
+
+        by = {}
+        for r in rows:
+            for i in (r["id"], *(r.get("aliases") or [])):
+                by.setdefault(i, r)
+        roots = {x["id"]: {**x, "order": 10 ** 6} for x in (self.base or {}).get("root_causes") or [] if x.get("id")}
+        named = {" ".join(x["title"].lower().split()): x["id"] for x in roots.values()}
+        placed = set()
+        for n, (_, x) in enumerate(self.groups()):
+            title = " ".join(str(x.get("title") or "").split())[:160]
+            rid = x["id"] if x.get("id") in roots else named.get(title.lower())
+            if rid is None and not title:
+                continue
+            rid = rid or "RC-" + hashlib.sha1(title.lower().encode()).hexdigest()[:8]
+            named.setdefault(title.lower(), rid)
+            old = roots.get(rid) or {}
+            fresh = old.get("order", 10 ** 6) == 10 ** 6
+            mine = [by[i] for i in [*x["ids"], *(k for kv in x["repeats"].items() for k in (kv[0], *kv[1]))] if i in by]
+            worst = max((r["severity"] for r in mine), key=RANK.get, default="LOW").lower()
+            new = {"id": rid, "title": old.get("title") or title, "order": n if fresh else old["order"]}
+            for k in ("today", "without_guardrail"):
+                got = rating(str(x.get(k) or "").lower(), rating(worst, "low"))
+                # two agents named the same cause in this run: the worse rating counts
+                new[k] = got if fresh or SCALE.index(got) < SCALE.index(old[k]) else old[k]
+            for k in ("attack", "fix"):
+                new[k] = str((x.get(k) if fresh else old.get(k) or x.get(k)) or old.get(k) or "")[:500]
+            roots[rid] = new
+            for r in mine:
+                if id(r) not in placed:
+                    placed.add(id(r))
+                    r["root_cause"] = rid
+        for f in sorted(CUR.glob("verdicts-*.json")):  # who checked its findings may correct the rating, with a reason
+            for v in read_json(f, []) or []:
+                got, x = str(v.get("proposed_severity") or "").lower(), roots.get(v.get("id"))
+                if x and got in SCALE and got != x["today"] and str(v.get("why") or "").strip():
+                    x["today"], x["rerated"] = got, str(v["why"])[:300]
+        for x in roots.values():
+            if SCALE.index(x["without_guardrail"]) > SCALE.index(x["today"]):  # losing a control never makes it better
+                x["without_guardrail"] = x["today"]
+        live = [r for r in rows if r["run_status"] in ("new", "open", "reopened", "accepted") and r.get("attacked") != "refuted"
+                and r["category"] != "methodology"]
+        for r in live:
+            if r.get("root_cause") not in roots:
+                rid, sev = f"RC-{r['fingerprint'][:8]}", rating(r["severity"].lower(), "low")
+                r["root_cause"] = rid
+                roots[rid] = {"id": rid, "title": r["title"], "today": "low" if is_protected(r) else sev, "without_guardrail": sev,
+                              "attack": r["description"][:500], "fix": r.get("suggested_fix") or "", "order": 10 ** 6, "auto": True}
+        for x in roots.values():
+            mine = [r for r in live if r["root_cause"] == x["id"]]
+            if x.get("auto") or not mine:
+                continue
+            for r in mine:
+                limit = x["without_guardrail" if r.get("protected_by") else "today"].upper()
+                if RANK[r["severity"]] > RANK[limit]:
+                    self.rerate(r, limit, "rescoped", f"Rated with its root cause {x['id']}: {x.get('rerated') or x['title']}")
+            bare = [r for r in mine if not r.get("protected_by")]
+            if bare and not any(r["severity"] == x["today"].upper() for r in bare):  # together they are worse than each alone
+                self.rerate(max(bare, key=lambda r: RANK[r["severity"]]), x["today"].upper(), "chain_escalation",
+                            f"Rated with its root cause {x['id']}: {x.get('attack') or x['title']}")
+        used = {r["root_cause"] for r in live}
+        out = sorted((x for x in roots.values() if x["id"] in used),
+                     key=lambda x: (SCALE.index(x["today"]), SCALE.index(x["without_guardrail"]), x["order"], x["id"]))
+        write_json(CUR / "root-causes.json", [{k: v for k, v in x.items() if k != "order"} for x in out])
+        return out
+
+    def rerate(self, r, severity, kind, why):
+        r.setdefault("severity_history", []).append({"run_id": self.run, "severity": severity, "reason": why[:400], "reason_kind": kind})
+        r["severity"] = severity
+
     # --- leads that repeat a finding ------------------------------------------
     @staticmethod
     def annex(rows, leads):
@@ -523,6 +616,7 @@ def main():
         taken.add(r["fingerprint"])
     rows = m.with_baseline(rows)
     m.verdicts([r for r in rows if r["run_status"] in ("open", "reopened") and r["id"] not in m.heard], last=True)
+    roots = m.root_causes(rows)
     pairs = m.suggest(rows)
     for r in rows:
         # what was disproved or closed must not lend its effects to an attack chain
@@ -530,7 +624,7 @@ def main():
             r.pop("postconditions", None), r.pop("preconditions", None)
         if r["run_status"] == "new" and RANK[r["severity"]] >= RANK["HIGH"] and r["evidence_class"] == "agent_judgement" \
                 and not r.get("attacked"):
-            m.gap(f"{r['severity']} finding {r['id']}", "nobody independent tried to disprove it")
+            m.gap(f"{r['severity']} finding {r['id']}", "nobody independent tried to disprove it yet")
     m.annex(rows, leads)
 
     for doc in (read_json(CUR / "phase-04-scanners/summary.json", {}) or {}).get("coverage_gaps") or []:
@@ -548,7 +642,7 @@ def main():
 
     live = [r for r in rows if r["run_status"] != "closed" and r.get("attacked") != "refuted" and r["category"] != "methodology"]
     print(f"{len(live)} live findings " + str({s: n for s in SEVERITIES if (n := sum(r['severity'] == s for r in live))})
-          + f" | {sum(r.get('attacked') == 'refuted' for r in rows)} disputed | {len(leads)} leads | {len(m.gaps)} gaps")
+          + f" | {len(roots)} root causes | {sum(r.get('attacked') == 'refuted' for r in rows)} disputed | {len(leads)} leads | {len(m.gaps)} gaps")
     if pairs:
         print(f"{len(pairs)} possible duplicate pair(s) in possible-duplicates.json; join real ones in duplicates.json")
     if m.repair:
