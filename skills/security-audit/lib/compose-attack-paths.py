@@ -457,7 +457,7 @@ def load_findings(paths, quiet=False):
             raw = p.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        for ln, line in enumerate(raw.splitlines(), 1):
+        for ln, line in enumerate(raw.split("\n"), 1):
             line = line.strip()
             if not line:
                 continue

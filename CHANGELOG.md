@@ -48,6 +48,7 @@ went in.
   agent had confirmed it. Now it is a finding.
 - A reviewer could mark its own finding as checked, and the checking agent then skipped it.
 - One odd value in an agent's file, such as an empty description, could stop the merge.
+- A finding with a rare line separator (U+2028) in its text was lost without a word.
 - An area without specialists whose reading failed was not read again by the next update.
 - Agents added by hand were not told to leave other agents' findings unread.
 

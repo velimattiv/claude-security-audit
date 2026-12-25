@@ -89,7 +89,7 @@ def read_loose(path, kind=list):
         got = from_json(Path(path).read_text(encoding="utf-8"))
     except FileNotFoundError:
         return kind(), None
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, RecursionError) as e:
         return kind(), f"not valid JSON: {str(e)[:120]}"
     if not isinstance(got, kind):
         return kind(), f"it must be a JSON {'list' if kind is list else 'object'}"
@@ -121,12 +121,12 @@ def write_jsonl(path, rows):
 def read_jsonl(path):
     """-> (rows, problems). A bad line is reported, never dropped silently."""
     rows, problems = [], []
-    for n, line in enumerate(Path(path).read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+    for n, line in enumerate(Path(path).read_text(encoding="utf-8", errors="replace").split("\n"), 1):  # not splitlines: a text can hold U+2028
         if not line.strip():
             continue
         try:
             row = from_json(line)
-        except ValueError as e:
+        except (ValueError, RecursionError) as e:
             problems.append(f"line {n}: not JSON ({e})")
             continue
         if isinstance(row, dict):

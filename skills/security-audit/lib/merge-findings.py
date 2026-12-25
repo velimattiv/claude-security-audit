@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from audit_common import (AUDIT, VERDICTS, CUR, LIB, RANK, SCALE, SEVERITIES, Partitions, file_lines, fingerprint, git, identity, is_protected, line_hash, load_sibling,  # noqa: E402
                           norm_path, now, read_json, read_jsonl, read_loose, write_json, write_jsonl, stray_links, tracked)
 
-TEXTS = ("description", "suggested_fix", "verification_probe", "sibling_pattern", "notes", "protected_by", "refutation_scope", "impact", "rule_family")
+TEXTS = ("description", "suggested_fix", "sibling_pattern", "notes", "protected_by", "refutation_scope", "impact", "rule_family")
 # what a checker, a person or a script decides, and never the one who reports the finding
 NOT_THEIRS = ("limits", "limits_searched", "root_cause", "severity_history", "severity_asserted", "severity_computed", "escalation_rules", "lifecycle",
               "dismissed_by_person", "first_seen_at", "annexed_to")
@@ -117,10 +117,12 @@ class Merge:
             lines = file_lines(file) if file and not Path(file).is_absolute() and ".." not in Path(file).parts else []
             if not at or not 0 < int(at[2]) <= len(lines):
                 return f"no such place: {str(x.get('at'))[:80]!r}"
-            said = re.sub(r"\n\s*\n", "\n", str(x.get("code") or "").strip().strip("`").strip())
+            said = re.sub(r"\A```\w*\n", "", str(x.get("code") or "").strip()).strip("`").strip()
+            said = re.sub(r"\n\s*\n", "\n", said)
             n, more = int(at[2]), said.count("\n")
             end = min(max(n, int(at[3] or n)), n + 100)
-            text, pos = re.sub(r"\s+", "", "".join(lines[max(0, n - 6 - more):end + 5 + more])), 0  # a few lines off is fine
+            near = [x for x in lines[:n - 1] if x][-5 - more:] + lines[n - 1:end] + [x for x in lines[end:] if x][:5 + more]  # a few lines off is fine
+            text, pos = re.sub(r"\s+", "", "".join(near)), 0
             for part in re.split(r"\.\.\.|\u2026", re.sub(r"\s+", "", said)):  # what was left out of a quote
                 pos = text.find(part, pos) + len(part) if pos >= 0 and part in text[pos:] else -1
             if pos < 0:
@@ -316,7 +318,8 @@ class Merge:
         good = []
         for r in rows:
             r["severity"] = str(r.get("severity", "")).upper()
-            for k in [k for k, v in r.items() if v is None or k in NOT_THEIRS or k in TEXTS and not isinstance(v, (str, int, float))]:
+            for k in [k for k, v in r.items() if v is None or k in NOT_THEIRS or k in TEXTS and (isinstance(v, bool) or not isinstance(v, (str, int, float)))
+                      or k == "verification_probe" and not isinstance(v, dict) or k == "protected_by" and not (isinstance(v, str) and v.strip())]:
                 del r[k]
             for k in TEXTS:
                 if k in r:
@@ -491,8 +494,8 @@ class Merge:
                     if not limits and v.get("searched"):
                         r["limits_searched"] = str(v["searched"])[:400]
                 for k in ("preconditions", "postconditions"):
-                    if v.get(k):
-                        r[k] = v[k]
+                    if isinstance(v.get(k), list) and v[k]:
+                        r[k] = [x for x in v[k] if isinstance(x, str)]
                 new = v["proposed_severity"]
                 if a == "refuted":  # it keeps its rating, and is reported as disputed
                     r["refutation_scope"] = str(v["refutation_scope"])[:400]
@@ -589,7 +592,9 @@ class Merge:
                 keep = accepted and unchanged  # a decision stands until its code changes
                 if was_checked and not cur.get("attacked") and (keep or not lost and (not higher or same_file(base, f) and not diff)):
                     cur.update(attacked=f["attacked"], severity=sev)  # the check still holds, and so does its rating
-                    if f.get("confidence") == "POSSIBLE" and f["attacked"] != "confirmed":
+                    if f["attacked"] == "confirmed" and cur.get("confidence") == "POSSIBLE":  # answered once is answered
+                        cur["confidence"] = "LIKELY"
+                    elif f.get("confidence") == "POSSIBLE" and f["attacked"] != "confirmed":
                         cur["confidence"] = "POSSIBLE"
                     if higher and not keep:  # neither side is dropped without a word
                         self.gap(f"rating of {f.get('id') or fp}", f"a reader now says {said_now}. It stays {sev}, as checked before, because "

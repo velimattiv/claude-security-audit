@@ -729,9 +729,9 @@ def unchecked(rest):
 
 
 def prove(plan, rest):
-    """Is it true? By default for serious root causes only: that is where a wrong answer costs most."""
+    """Is it true? By default for serious root causes only: that is where a wrong answer costs most. -> does something have to happen first?"""
     if join(plan):
-        return
+        return True
     batches, size, given = [], PROVE_SIZE, set()
     for f in CUR.glob("prove-in-*.json"):  # still with an agent, or answered since the last merge
         n, asked = f.stem.removeprefix("prove-in-"), handed_out(f.name)
@@ -842,16 +842,16 @@ def main():
         if a.cmd != "show" and not (CUR / "phase-07-findings-annexed.jsonl").exists():
             die("run merge-findings.py first")
         plan.doc.pop("later", None)
-        before = len(plan.doc["agents"])
+        before, wait = len(plan.doc["agents"]), False
         if a.cmd == "inspect":
             inspect(plan)
         elif a.cmd == "group":
             group(plan)
         elif a.cmd == "prove":
-            prove(plan, a.rest)
+            wait = prove(plan, a.rest)
         if a.cmd != "show":
             print("start these: " + ", ".join(x["id"] for x in plan.doc["agents"][before:]) if len(plan.doc["agents"]) > before
-                  else "nothing left to check")
+                  else "nothing to start yet, see the note" if wait else "nothing left to check")
     plan.save()
     plan.show()
     return 0

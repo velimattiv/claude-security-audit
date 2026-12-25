@@ -2163,12 +2163,58 @@ class Earned(Case):
                 py("merge-findings.py", "--final")
                 py("finish-audit.py")
 
+    def test_a_line_separator_loses_nothing(self):
+        for sep in "\u2028\u2029\x85\x0b\x0c":
+            with self.subTest(sep=ascii(sep)):
+                self.full([self.IDOR(title=f"Reads{sep}others")], [{**self.YES, "why": f"no{sep}check"}])
+                self.assertEqual(len(load("findings.json")["findings"]), 1)
+
+    def test_fields_keep_their_kind(self):
+        self.full([self.IDOR(sev="MEDIUM", verification_probe={"request": "GET /y", "expected": "404"})], [self.YES])
+        self.assertEqual(rows()[0]["verification_probe"]["request"], "GET /y")
+        self.assertIn("GET /y", (CUR / "phase-07-details.md").read_text())
+        for odd in (False, 0, " ", ["x"]):
+            with self.subTest(protected_by=odd):
+                self.prepare()
+                py("baseline.py", "snapshot")
+                py("plan-agents.py", "plan")
+                self.agents([self.IDOR(sev="MEDIUM", protected_by=odd, verification_probe="GET /x")])
+                py("merge-findings.py", "--final")
+                self.assertNotIn("protected_by", rows("phase-07-findings-annexed.jsonl")[0])
+        self.full([self.IDOR()], [{**self.YES, "preconditions": 5, "postconditions": True}])
+        self.assertEqual(len(load("findings.json")["findings"]), 1)
+
+    def test_a_deep_file_is_sent_back(self):
+        self.prepare()
+        py("baseline.py", "snapshot")
+        py("plan-agents.py", "plan")
+        self.agents([self.IDOR()])
+        (CUR / "verdicts-1.json").write_text("[" * 200000)
+        self.assertIn("verdicts-1.json: not valid JSON", py("merge-findings.py", code=3))
+
+    def test_a_confirmed_doubt_stays_answered(self):
+        self.full([self.IDOR(confidence="POSSIBLE")], [self.YES])
+        py("baseline.py", "write")
+        self.commit()
+        f = Path("app/api/invoices.ts")
+        f.write_text(f.read_text() + "// more\n")
+        self.commit()
+        self.update()
+        self.agents([self.IDOR(confidence="POSSIBLE")])
+        py("merge-findings.py", "--final")
+        r = rows("phase-07-findings-annexed.jsonl")[0]
+        self.assertEqual((r["attacked"], r["confidence"]), ("confirmed", "LIKELY"))
+
     def test_ways_to_name_a_place(self):
         Path("app/long.ts").write_text("// x\n" * 40 + "const quota = 5\nconst rest = f(a, b)\n")
         for at, code in (("app/long.ts:20-41", "const quota = 5"), ("app/long.ts:41:7", "const quota = 5"), ("app/long.ts:L41", "`const quota = 5`"),
                          ("app/long.ts:41", "const quota ... f(a, b)"), ("app/long.ts:41", "const quota\u2026"), (f"{os.getcwd()}/app/long.ts:41", "")):
             with self.subTest(at=at, code=code):
                 self.proved(0, limits=[{"what": "x", "at": at, "code": code}])
+        spaced = "\n\n".join(f"step{i}()" for i in range(12))
+        Path("app/spaced.ts").write_text(spaced + "\n")
+        self.proved(0, limits=[{"what": "x", "at": "app/spaced.ts:1", "code": spaced}])
+        self.proved(0, limits=[{"what": "x", "at": "app/spaced.ts:1", "code": f"```ts\n{spaced}\n```"}])
         for at, code in (("app/long.ts:1", "\n" * 90 + "const quota = 5"), ("app/long.ts:1", "//" + "\n" * 90 + "const quota = 5"),
                          ("app/long.ts:41", "f(a, b) ... const quota"), ("app/long.ts:20-30", "const quota = 5")):
             with self.subTest(at=at, code=code[-30:]):
@@ -2229,7 +2275,9 @@ class Join(Case):
         self.sorted_apart()
         py("plan-agents.py", "prove")
         (CUR / "joins-1.json").write_text("[]")
-        self.assertIn("Run merge-findings.py", py("plan-agents.py", "prove"))
+        out = py("plan-agents.py", "prove")
+        self.assertIn("Run merge-findings.py", out)
+        self.assertNotIn("nothing left", out)
         self.assertFalse(list(CUR.glob("prove-in-*.json")))
         py("merge-findings.py")
         self.assertIn("start these: prove-1", py("plan-agents.py", "prove"))
