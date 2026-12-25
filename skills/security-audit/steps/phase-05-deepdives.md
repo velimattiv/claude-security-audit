@@ -363,7 +363,7 @@ because "X already handles it", or anything destined for the report's
 ```
 
 That is the only channel. A refutation left in prose reaches the report
-unbounded — which is precisely how the incident below happened.
+unbounded — which is precisely how the example below happens.
 
 > **Why `methodology` and not the host category.** `--require-capabilities`
 > demands a **non-empty** `postconditions` on every `auth` / `idor` /

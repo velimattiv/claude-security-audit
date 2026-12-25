@@ -17,6 +17,7 @@ back to their agent, or rerun with --final to record them as gaps.
 """
 import argparse
 import hashlib
+import os
 import re
 import subprocess
 import sys
@@ -27,6 +28,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from audit_common import (AUDIT, VERDICTS, CUR, LIB, RANK, SCALE, SEVERITIES, Partitions, file_lines, fingerprint, git, identity, is_protected, line_hash, load_sibling,  # noqa: E402
                           norm_path, now, read_json, read_jsonl, read_loose, write_json, write_jsonl, stray_links, tracked)
 
+TEXTS = ("description", "suggested_fix", "verification_probe", "sibling_pattern", "notes", "protected_by", "refutation_scope", "impact", "rule_family")
+# what a checker, a person or a script decides, and never the one who reports the finding
+NOT_THEIRS = ("limits", "limits_searched", "root_cause", "severity_history", "severity_asserted", "severity_computed", "escalation_rules", "lifecycle",
+              "dismissed_by_person", "first_seen_at", "annexed_to")
 NEEDED = ("id", "severity", "category", "partition", "file", "line", "cwe", "title")
 composer = load_sibling("compose-attack-paths.py")
 baseline = load_sibling("baseline.py")
@@ -106,14 +111,19 @@ class Merge:
         if not limits and not str(v.get("searched") or "").strip():
             return "`limits` is empty and `searched` does not say where it looked"
         for x in limits:
-            file, _, line = str(x.get("at") or "").strip().rpartition(":")
-            line = re.match(r"\d{1,9}(?!\d)", line)
+            place = str(x.get("at") or "").strip().strip("`").removeprefix(os.getcwd() + "/")[:1000]
+            at = re.match(r"([^\n]+?):L?(\d{1,9})(?!\d)(?::\d{1,9}(?!\d))?(?:\s?[-\u2013]\s?L?(\d{1,9})(?!\d))?", place)  # a.ts:3, a.ts:3:5, a.ts:3-9
+            file = at[1] if at else ""
             lines = file_lines(file) if file and not Path(file).is_absolute() and ".." not in Path(file).parts else []
-            if not line or not 0 < int(line[0]) <= len(lines):
+            if not at or not 0 < int(at[2]) <= len(lines):
                 return f"no such place: {str(x.get('at'))[:80]!r}"
-            quote = re.sub(r"\s+", "", str(x.get("code") or ""))
-            n, more = int(line[0]), str(x.get("code") or "").count("\n")
-            if quote and quote not in re.sub(r"\s+", "", "".join(lines[max(0, n - 6 - more):n + 5 + more])):  # a few lines off is fine
+            said = re.sub(r"\n\s*\n", "\n", str(x.get("code") or "").strip().strip("`").strip())
+            n, more = int(at[2]), said.count("\n")
+            end = min(max(n, int(at[3] or n)), n + 100)
+            text, pos = re.sub(r"\s+", "", "".join(lines[max(0, n - 6 - more):end + 5 + more])), 0  # a few lines off is fine
+            for part in re.split(r"\.\.\.|\u2026", re.sub(r"\s+", "", said)):  # what was left out of a quote
+                pos = text.find(part, pos) + len(part) if pos >= 0 and part in text[pos:] else -1
+            if pos < 0:
                 return f"this is not what {str(x['at'])[:80]} says: {' '.join(str(x['code']).split())[:80]!r}"
         return None
 
@@ -306,13 +316,32 @@ class Merge:
         good = []
         for r in rows:
             r["severity"] = str(r.get("severity", "")).upper()
-            for k in ("limits", "limits_searched"):  # not for a reviewer to say
-                r.pop(k, None)
+            for k in [k for k, v in r.items() if v is None or k in NOT_THEIRS or k in TEXTS and not isinstance(v, (str, int, float))]:
+                del r[k]
+            for k in TEXTS:
+                if k in r:
+                    r[k] = str(r[k])
+            if str(r.get("attacked")).strip().lower() != "refuted":  # only somebody else can confirm it
+                r.pop("attacked", None)
+            else:
+                r["attacked"] = "refuted"
+            if where != "scanner-findings.jsonl" or r.get("evidence_class") != "external_scanner":
+                r["evidence_class"] = "agent_judgement"
+            if r.get("confidence") not in ("CONFIRMED", "LIKELY", "POSSIBLE"):
+                r["confidence"] = "LIKELY"
+            if isinstance(r.get("line"), str) and re.fullmatch(r"[0-9]{1,9}", r["line"]):
+                r["line"] = int(r["line"])
             lost = [k for k in NEEDED if not r.get(k) or k not in ("line", "severity") and not isinstance(r[k], str)]
             for k in ("sibling_sites", "owasp_ids", "sources", "aliases", "also_cwe"):
                 if k in r:
                     want = dict if k in ("sibling_sites", "sources") else str
                     r[k] = [x for x in r[k] if isinstance(x, want)] if isinstance(r[k], list) else []
+            for s in r.get("sibling_sites") or []:
+                s["file"], n = str(s.get("file") or ""), str(s.get("line"))
+                s["line"] = int(n) if re.fullmatch(r"[0-9]{1,9}", n) else 1
+            for k in ("preconditions", "postconditions"):
+                if k in r:
+                    r[k] = [x for x in r[k] if isinstance(x, str)] if isinstance(r[k], list) else []
             if not isinstance(r.get("line"), int) or r["severity"] not in SEVERITIES:
                 lost.append("line or severity")
             if lost:

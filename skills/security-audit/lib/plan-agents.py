@@ -356,6 +356,7 @@ def plan_update(plan, P, cats, a, profile):
     fresh = [f for f in repo_files() if not had(f) and P.reviewable(f) and f not in ch["changed"] + ch["added"]]
     for f in fresh:
         by.setdefault(P.of(f)["id"], []).append(f)
+    plan.doc["fresh"] = fresh  # the second look reads this
     if fresh:
         print(f"note: {len(fresh)} files are read for the first time, because an area names their folder now")
     for pid in ch.get("not_reviewed_last_time") or []:
@@ -394,6 +395,9 @@ def plan_update(plan, P, cats, a, profile):
         plan.add("upd-" + ids[0] + (f"-and-{len(ids) - 1}-more" if len(ids) > 1 else ""), "deep-dive", "deep", ids, cats,
                  task=focus([p for p, _ in group]), files=[f for _, fs in group for f in fs])
     new = {f for fs in by.values() for f in fs} | {f for f in ch["changed"] + ch["added"] if P.of(f) is None and P.reviewable(f) and not P.left_out(f)}
+    # an area without specialists has only this reading: when it did not finish last time, all its files are due
+    plain_only = {p["id"] for p in P.rows if p.get("depth") == "inventory-only"} & set(ch.get("not_reviewed_last_time") or [])
+    new |= {f for f in repo_files() if plain_only and P.reviewable(f) and (P.of(f) or {}).get("id") in plain_only}
     if new:  # a second reading that does not know what the first is looking for
         readers(plan, P, P.rows, cats, only=new, sweep=False)
     if ch.get("shared_controls"):
@@ -602,7 +606,7 @@ def inspect(plan):
     rows, _ = read_jsonl(CUR / "phase-07-findings-annexed.jsonl")
     P = Partitions()
     ch = read_json(CUR / "changes.json", {}) if plan.doc["mode"] == "update" else None
-    kept, left = risky_units(P, plan.doc.get("scope") or "", None if ch is None else {*ch.get("changed", []), *ch.get("added", [])})
+    kept, left = risky_units(P, plan.doc.get("scope") or "", None if ch is None else {*ch.get("changed", []), *ch.get("added", []), *plan.doc.get("fresh", [])})
     unsure = [x for f in sorted(CUR.glob("unsure-*.json")) for x in read_loose(f)[0]
               if isinstance(x.get("file"), str) and isinstance(x.get("line"), int)]
     if left:
@@ -692,6 +696,10 @@ def join(plan):
     given_up = {g["what"].split(" (")[0] for g in (read_json(CUR / "coverage-gaps.json", {}) or {}).get("gaps") or []} if (CUR / "phase-05.done").exists() else set()
     if late := [i for i in late if f"agent {i}" not in given_up]:
         print(f"note: {', '.join(late)} has not answered. Wait for it, or start it again; then run merge-findings.py and `prove` again")
+        return True
+    merged = CUR / "root-causes.json"
+    if merged.exists() and any(f.stat().st_mtime_ns > merged.stat().st_mtime_ns for f in CUR.glob("joins-*.json")):
+        print("note: the root causes were joined since the last merge. Run merge-findings.py, then `prove` again")
         return True
     if not plan.doc.pop("join_due", False):
         return False

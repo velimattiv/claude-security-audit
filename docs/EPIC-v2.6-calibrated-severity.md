@@ -2,7 +2,7 @@
 
 **Status:** planned
 **Trigger:** the first externally-calibrated run of this skill: `/security-audit`
-v2.5.0, full mode, against a large web application. **Eight security engineers
+v2.5.0, full mode, against a large web application. **Security engineers
 triaged the HIGH-or-above findings against the real code** (255 verdicts) and
 recorded what the audit had missed. An adversarial reviewer then attacked the
 remediation plan built from the triage.
@@ -179,7 +179,7 @@ where most of the workflow files have one. It may even write "all call sites" af
 looking at a few.
 
 Finding the rest is usually a **one-line grep**. A mechanical sweep does not get bored
-at nine; both the tool and eight engineers did. That makes it cheap and high-value
+at nine; both the tool and people did. That makes it cheap and high-value
 rather than a research problem.
 
 Two classes were new and mark the edge of the detection catalogue:
@@ -364,7 +364,7 @@ than by threshold tuning, and removes the B3 escalation path at its source.
 | 4.3 | **New modality: local-filesystem exfil.** Sensitive data written where somebody else can read it is exfil with no network call. Extend the sink model past network egress | `lib/egress-detection.md`, `lib/sink-schema.json` |
 | 4.4 | **New class: availability/integrity attack paths with no confidentiality component.** Resource exhaustion that ends in silent data loss currently matches nothing | `steps/deepdive/`, `lib/capability-lexicon.md` |
 | 4.5 | **Standing calibration control.** Record each rule family's last measured true-positive rate in the skill; a family below threshold cannot enter the headline severity band. Converts this one-off calibration into a permanent gate | `manifest.yaml`, `steps/phase-07-synthesis.md` |
-| 4.6 | `scripts/calibration-report.py` — join a `phase-07-findings-computed.jsonl` to a verdict file and emit the §1.2 tables. Makes the *next* calibration a command rather than eight engineers | `scripts/` |
+| 4.6 | `scripts/calibration-report.py` — join a `phase-07-findings-computed.jsonl` to a verdict file and emit the §1.2 tables. Makes the *next* calibration a command rather than weeks of work | `scripts/` |
 
 ---
 

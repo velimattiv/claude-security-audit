@@ -288,7 +288,7 @@ on a plain line if a template literal is the only place your scoping lives.
 
 ## v2.6 — calibrated severity
 
-The first release with a measured number for anything. Eight security engineers
+The first release with a measured number for anything. Security engineers
 triaged HIGH-or-above findings (255 verdicts) of a v2.5.0 full-mode run against the real
 code. The entries below are what that measurement showed we do **not** know, plus
 the one lesson that generalises past this tool entirely.

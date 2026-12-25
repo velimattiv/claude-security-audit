@@ -270,7 +270,7 @@ def _is_skipped(rel: str) -> bool:
 
 
 def is_server_code(rel: str) -> bool:
-    return Path(rel).suffix in _SOURCE_EXT and not _is_skipped(rel) and not _TEST_PATH_RE.search(rel) and ".min." not in rel
+    return Path(rel).suffix in _SOURCE_EXT and not _is_skipped(rel) and not _TEST_PATH_RE.search(rel) and ".min." not in Path(rel).name
 
 
 def handler_files(root: Path, surface_doc):

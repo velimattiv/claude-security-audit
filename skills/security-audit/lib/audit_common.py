@@ -58,6 +58,19 @@ def load_sibling(filename):
     return mod
 
 
+def from_json(text):
+    """Like json.loads, without half characters: an agent can write one as an escape, and no file can hold it."""
+    def whole(x):
+        if isinstance(x, str):
+            return x.encode("utf-8", "replace").decode("utf-8")
+        if isinstance(x, list):
+            return [whole(y) for y in x]
+        return {whole(k): whole(v) for k, v in x.items()} if isinstance(x, dict) else x
+
+    got = json.loads(text)
+    return whole(got) if re.search(r"\\u[dD][89a-fA-F]", text) else got
+
+
 def read_json(path, default=None, required=False):
     path = Path(path)
     if not path.exists():
@@ -65,7 +78,7 @@ def read_json(path, default=None, required=False):
             die(f"{path} is missing")
         return default
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return from_json(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
         return die(f"cannot read {path}: {e}")
 
@@ -73,7 +86,7 @@ def read_json(path, default=None, required=False):
 def read_loose(path, kind=list):
     """A file an agent wrote: (its content, what is wrong with it). It never stops the script."""
     try:
-        got = json.loads(Path(path).read_text(encoding="utf-8"))
+        got = from_json(Path(path).read_text(encoding="utf-8"))
     except FileNotFoundError:
         return kind(), None
     except (OSError, ValueError) as e:
@@ -112,7 +125,7 @@ def read_jsonl(path):
         if not line.strip():
             continue
         try:
-            row = json.loads(line)
+            row = from_json(line)
         except ValueError as e:
             problems.append(f"line {n}: not JSON ({e})")
             continue
@@ -212,6 +225,9 @@ def keep_out_of_git():
     """
     where, inside = git("rev-parse", "--git-path", "info/exclude"), (git("rev-parse", "--show-prefix") or "").strip()
     if where is None:
+        return []
+    if re.search(r"[\x00-\x1f\x7f]", inside):  # each part would become a rule of its own
+        print("WARNING: the name of this folder holds a line break or the like, so git was not told to ignore the working files. Do not commit .claude-audit")
         return []
     want = [("", f"{AUDIT}/", f"{AUDIT}/x")]
     out = output_dir()

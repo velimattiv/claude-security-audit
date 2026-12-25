@@ -13,12 +13,14 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from audit_common import CUR, git, now, plain, write_json, write_text  # noqa: E402
 
+# An alias has no scheme or ssh: in an https address the same letters are another host.
 # git@github.com:o/r, https://user@github.com/o/r, ssh://git@ssh.github.com:443/o/r, and an SSH alias such as github.com-work
-REMOTE = re.compile(r"(?:(?:https?|ssh|git)://)?(?:[^/@\s]+@)?(?:www\.|ssh\.)?github\.com(?:-[\w.-]+)?(?::\d+)?[:/]+([\w.-]+/[\w.-]+?)(?:\.git)?/?", re.I)
+REMOTE = re.compile(r"(?:(?:https?|git)://(?:[^/@\s]+@)?(?:www\.)?github\.com|(?:ssh://)?(?:[^/@\s]+@)?(?:www\.|ssh\.)?github\.com(?:-[\w.-]+)?)(?::\d+)?[:/]+([\w.-]+/[\w.-]+?)(?:\.git)?/?", re.I)
 
 
 def ask(path):
@@ -50,29 +52,30 @@ def rows(doc, key=None):
 
 
 def branch_rules(name, branch, facts, missing):
-    got, why = ask(f"repos/{name}/rules/branches/{branch}?per_page=100")
+    url, branch = quote(branch), name_of(branch)
+    got, why = ask(f"repos/{name}/rules/branches/{url}?per_page=100")
     if why:
         missing.append(f"rules of the branch {branch} ({why})")
     for r in rows(got):
         p = r.get("parameters") or {}
         if r.get("type") == "pull_request":
-            facts.append(f"`{branch}`: changes need a pull request with {p.get('required_approving_review_count', 0)} approval(s); code owner review "
+            facts.append(f"{branch}: changes need a pull request with {p.get('required_approving_review_count', 0)} approval(s); code owner review "
                          f"{'needed' if p.get('require_code_owner_review') else 'not needed'}")
         elif r.get("type") == "required_status_checks":
-            facts.append(f"`{branch}`: required checks: " + listed(c.get("context") for c in rows(p, "required_status_checks")))
+            facts.append(f"{branch}: required checks: " + listed(c.get("context") for c in rows(p, "required_status_checks")))
         else:
-            facts.append(f"`{branch}`: rule {name_of(r.get('type'))}")
-    old, why_old = ask(f"repos/{name}/branches/{branch}/protection")
+            facts.append(f"{branch}: rule {name_of(r.get('type'))}")
+    old, why_old = ask(f"repos/{name}/branches/{url}/protection")
     if old:
         review = old.get("required_pull_request_reviews") or {}
-        facts.append(f"`{branch}` is protected in the older way: {review.get('required_approving_review_count', 'no')} approval(s) needed, "
+        facts.append(f"{branch} is protected in the older way: {review.get('required_approving_review_count', 'no')} approval(s) needed, "
                      f"admins {'included' if (old.get('enforce_admins') or {}).get('enabled') else 'not included'}")
     else:
-        info, _ = ask(f"repos/{name}/branches/{branch}")
+        info, _ = ask(f"repos/{name}/branches/{url}")
         if isinstance(info, dict) and info.get("protected") and not rows(got):
             missing.append(f"protection of the branch {branch}: it has some, but this account may not see it ({why_old})")
         elif isinstance(info, dict) and not info.get("protected") and got == []:
-            facts.append(f"`{branch}` has no protection: whoever can write to the repository can push to it directly")
+            facts.append(f"{branch} has no protection: whoever can write to the repository can push to it directly")
 
 
 def main():
@@ -94,8 +97,8 @@ def main():
         if not isinstance(repo, dict):
             missing.append(f"the repository ({why}); is `gh` signed in?")
         else:
-            facts.append(f"The repository is {repo.get('visibility')}; the default branch is `{plain(repo.get('default_branch'))}`")
-            branch_rules(name, plain(repo.get("default_branch")), facts, missing)
+            facts.append(f"The repository is {repo.get('visibility')}; the default branch is {name_of(repo.get('default_branch'))}")
+            branch_rules(name, str(repo.get("default_branch")), facts, missing)
             for path, what, tell in (
                     ("actions/permissions", "which actions may run", lambda d: f"Actions: {'on' if d.get('enabled') else 'off'}, allowed: {d.get('allowed_actions')}"),
                     ("actions/permissions/workflow", "default rights of workflows", lambda d: f"Workflow token by default: {d.get('default_workflow_permissions')}; "

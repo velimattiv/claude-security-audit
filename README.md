@@ -54,7 +54,7 @@ instructions are tested, the quality of its audits is not.
   them, and a fail-closed gate before every write that catches values pasted
   into analyst prose. See [lib/secret-redaction.md](skills/security-audit/lib/secret-redaction.md).
 - **v2.6.0** — **Calibrated severity.** The first release measured
-  against ground truth: eight security engineers triaged the HIGH-or-above
+  against ground truth: security engineers triaged the HIGH-or-above
   findings from a v2.5.0 full-mode run against the real code (255 verdicts), and
   recorded what the audit had missed. The headline result was that the audit's
   own confidence marker was **anti-correlated with truth** — `CONFIRMED` findings

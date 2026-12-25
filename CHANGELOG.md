@@ -44,6 +44,11 @@ went in.
   only a variable called `session`. Now it reads all server code. When it still seems to
   miss how a project reads its data, the report says so.
 - Leads from mechanical checks carried a severity in their raw file, several for one place.
+- A finding that its reviewer called possible stayed an open question after the checking
+  agent had confirmed it. Now it is a finding.
+- A reviewer could mark its own finding as checked, and the checking agent then skipped it.
+- One odd value in an agent's file, such as an empty description, could stop the merge.
+- An area without specialists whose reading failed was not read again by the next update.
 - Agents added by hand were not told to leave other agents' findings unread.
 
 ## [3.0.0] — 2026-12-25
@@ -450,7 +455,7 @@ composer landed. Nobody re-checked it.
   `evidence_class` and `attacked`. Handles duplicate resolution, unresolvable
   cycles, and untriaged rows (excluded from the denominator, reported as
   coverage, so a run cannot improve its number by triaging less). Makes the next
-  calibration a command rather than eight engineers.
+  calibration a command rather than weeks of work.
 - **Standing calibration control** (`manifest.yaml`). Per-family measured
   precision, seeded from this triage. A family measured below 0.50 on n≥30 is
   **barred from the headline band**; unmeasured families are admitted but marked
