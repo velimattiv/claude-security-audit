@@ -28,7 +28,7 @@ hand, and do not edit them afterwards: change the input and run it again.
 
 **Differences from the text below, which describes the rules the scripts follow:**
 
-- `findings.sarif` holds confirmed findings only, one run, no scanner runs
+- `findings.sarif` holds checked findings, and any rated high or critical, one run, no scanner runs
   (§7.8 described a copy of everything, which flooded one project's GitHub list
   with thousands of alerts).
 - No SBOM, CVSS, EPSS or KEV step unless the user asks (`--with sbom,grype`).
@@ -65,7 +65,7 @@ and a SARIF 2.1.0 file.
 **Outputs.**
 - `.claude-audit/current/phase-07-report.md` — the full, structured report.
 - `.claude-audit/current/findings.json` — the fix list.
-- `.claude-audit/current/findings.sarif` — SARIF 2.1.0, confirmed findings only.
+- `.claude-audit/current/findings.sarif` — SARIF 2.1.0: checked findings, and any rated high or critical.
 - Copies of these under `<output_dir>`
   (see [../lib/output-routing.md](../lib/output-routing.md)).
 - `.claude-audit/current/phase-07.done`

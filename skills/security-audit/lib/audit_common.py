@@ -67,6 +67,22 @@ def read_json(path, default=None, required=False):
         die(f"cannot read {path}: {e}")
 
 
+def read_loose(path, kind=list):
+    """A file an agent wrote: (its content, what is wrong with it). It never stops the script."""
+    try:
+        got = json.loads(Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return kind(), None
+    except (OSError, ValueError) as e:
+        return kind(), f"not valid JSON: {str(e)[:120]}"
+    if not isinstance(got, kind):
+        return kind(), f"it must be a JSON {'list' if kind is list else 'object'}"
+    if kind is list:
+        good = [x for x in got if isinstance(x, dict)]
+        return good, f"{len(got) - len(good)} entries are not objects" if len(good) < len(got) else None
+    return got, None
+
+
 def write_text(path, text):
     """Write through a temporary file, so a crash never leaves half a file."""
     path = Path(path)

@@ -44,7 +44,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from audit_common import (AUDIT, CUR, SERIOUS, SKILL, SMALL_LOC, Partitions, config, count_lines, die, is_protected, norm_path,  # noqa: E402
-                          now, read_json, read_jsonl, repo_files, reviewable, risk_score, write_json, write_text)
+                          now, read_json, read_jsonl, read_loose, repo_files, reviewable, risk_score, write_json, write_text)
 
 PLAN = CUR / "agent-plan.json"
 CATEGORIES = ["auth", "idor", "token_scope", "mitm", "crypto", "secret_sprawl", "deployment", "injection",
@@ -472,7 +472,7 @@ Read .claude-audit/current/group-in-{n}.json, all of `candidates`.
    not join findings only because they share a file or a flaw type, and never let a serious flaw disappear in an entry about something
    smaller: name it in `attack`, or give it its own entry. When two flaws together give an attacker something serious, say so and rate that.
 2. **Every id of `candidates` is in exactly one entry.** Small points go together in entries that say what they have in common.
-   `root_causes` holds entries that exist already: to add to one, repeat its `id`.
+   `root_causes` holds entries that exist already, with some of their findings: to add to one, repeat its `id`, and rate it as a whole.
 3. **Rate each entry twice.** Open the code wherever the text does not settle it. `today`: as the code and its default settings are.
    `without_guardrail`: if the control that stops it now (a secret, a role check, a setting) fell away.
 {scale}
@@ -511,7 +511,8 @@ Write .claude-audit/current/verdicts-{n}.json, a list with one entry per finding
 {{"id", "attacked": "confirmed|partial|refuted|unsure", "proposed_severity": "CRITICAL|HIGH|MEDIUM|LOW", "protected_by", "refutation_scope",
 "why": "at most 300 characters: who does what, through which lines, and gains what"}}
 and one per root cause, {{"id": "RC-...", "proposed_severity", "why"}}: how bad it is today after what you read. Change the rating it has
-(`today`) only for a fact you can name in `why`.
+(`today`) only for a fact you can name in `why`. Where `part` says that you see only some of its findings, rate the ones you see: the
+worst answer counts. `why` is needed also when the rating stays.
 Reply in under 80 words: counts, and what you disproved."""
 PROVE_SIZE = 40  # findings one agent checks
 
@@ -555,8 +556,8 @@ def inspect(plan):
     P = Partitions()
     ch = read_json(CUR / "changes.json", {}) if plan.doc["mode"] == "update" else None
     kept, left = risky_units(P, plan.doc.get("scope") or "", None if ch is None else {*ch.get("changed", []), *ch.get("added", [])})
-    unsure = [x for f in sorted(CUR.glob("unsure-*.json")) for x in read_json(f, []) or []
-              if isinstance(x, dict) and x.get("file") and x.get("line")]
+    unsure = [x for f in sorted(CUR.glob("unsure-*.json")) for x in read_loose(f)[0]
+              if isinstance(x.get("file"), str) and isinstance(x.get("line"), int)]
     if left:
         print(f"note: {left} more functions look risky and did not fit; the first readers did read them")
     groups, size = [], 0
@@ -584,10 +585,11 @@ def inspect(plan):
 
 
 def open_rows():
-    """Findings that still count, without audit notes and leads."""
+    """Findings that still count, without audit notes and leads. For a change, only what the change did."""
+    diff = (read_json(PLAN, {}) or {}).get("mode") in ("diff", "fix-check")
     return [r for r in read_jsonl(CUR / "phase-07-findings-annexed.jsonl")[0] if r["category"] != "methodology"
             and r["evidence_class"] in ("agent_judgement", "external_scanner") and r.get("attacked") != "refuted"
-            and r["run_status"] in ("new", "open", "reopened")]
+            and r["run_status"] in (("new", "reopened") if diff else ("new", "open", "reopened"))]
 
 
 def handed_out(pattern):
@@ -596,15 +598,18 @@ def handed_out(pattern):
 
 def group(plan):
     """Which root causes are behind the findings? Everything that has none yet gets one."""
-    roots = [x for x in read_json(CUR / "root-causes.json", []) if not x.get("auto")]
+    rows = open_rows()
+    roots = [{**{k: x.get(k) for k in ("id", "title", "today", "without_guardrail")},
+              "findings": [{k: r.get(k) for k in ("severity", "file", "line", "title")} for r in rows if r.get("root_cause") == x["id"]][:12]}
+             for x in read_json(CUR / "root-causes.json", []) if not x.get("auto")]
     have, given = {x["id"] for x in roots}, handed_out("group-in-*.json")
-    todo = [r for r in open_rows() if r.get("root_cause") not in have and not r["id"].startswith("group-")
+    todo = [r for r in rows if r.get("root_cause") not in have
             and not given & {r["id"], *(r.get("aliases") or [])}]
     first = 1 + sum(a["stage"] == "group" for a in plan.doc["agents"])
     extra = first == 1 and read_json(CUR / "phase-00-profile.json", {}).get("size") == "small" and plan.doc["mode"] in ("full", "update")
     unsure, hits = [], []
     if extra:  # on a large project the second look decides the questions, and the lead the scanner hits
-        unsure = [x for f in sorted(CUR.glob("unsure-*.json")) for x in read_json(f, []) or [] if isinstance(x, dict) and x.get("file")]
+        unsure = [x for f in sorted(CUR.glob("unsure-*.json")) for x in read_loose(f)[0] if x.get("file")]
         for f in sorted((CUR / "phase-04-scanners").glob("*.slim.json")):
             doc = read_json(f, {})
             hits += [{"tool": doc.get("tool"), "rule": x.get("rule_id"), "file": x.get("file"), "line": x.get("start_line"),
@@ -624,7 +629,7 @@ def group(plan):
         n, mine = first + i, todo[i * size:(i + 1) * size]
         more = extra and i == 0
         doc = {"candidates": [{k: r[k] for k in keep if r.get(k)} for r in mine],
-               "root_causes": [{k: x.get(k) for k in ("id", "title", "today", "without_guardrail")} for x in roots]}
+               "root_causes": roots}
         if more:
             doc.update(unsure=unsure, scanner_hits=hits[:150])
         write_json(CUR / f"group-in-{n}.json", doc)
@@ -655,11 +660,13 @@ def prove(plan, rest):
                 size = 0
             batches[-1].append((x, part))
             size += len(part)
-    first = 1 + sum(a["stage"] == "prove" for a in plan.doc["agents"])
+    first, rows = 1 + sum(a["stage"] == "prove" for a in plan.doc["agents"]), open_rows()
     keep = ("id", "severity", "file", "line", "cwe", "title", "description", "sibling_sites", "protected_by")
     for n, batch in enumerate(batches, first):
         write_json(CUR / f"prove-in-{n}.json", {
-            "root_causes": [{**{k: x.get(k) for k in ("id", "title", "today", "without_guardrail", "attack")},
+            "root_causes": [{**{k: x.get(k) for k in ("id", "title", "today", "without_guardrail", "attack")}, **({"auto": True} if x.get("auto") else {}),
+                             **({"part": f"{len(part)} of its {sum(r.get('root_cause') == x['id'] for r in rows)} findings"}
+                                if len(part) < sum(r.get("root_cause") == x["id"] for r in rows) else {}),
                              "findings": [{k: r[k] for k in keep if r.get(k)} for r in part]} for x, part in batch],
             "candidates": [{"id": r["id"]} for _, part in batch for r in part]})
         plan.add(f"prove-{n}", "prove", "prove", [], [], usd=prove_price(sum(len(p) for _, p in batch)),

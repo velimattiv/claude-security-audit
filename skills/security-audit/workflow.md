@@ -243,7 +243,8 @@ Before any phase runs:
      audit.log           # orchestrator log (append-only)
    ```
    If `current/` already exists and is non-empty, rotate it to
-   `history/<ISO-8601-timestamp>/` first.
+   `history/<ISO-8601-timestamp>/` first. Not in `mode: report`: it works on what is
+   there, so skip this and the snapshot.
 3. **Snapshot.** Record what every file looked like when the audit began, so a
    file edited while agents read it counts as changed next time:
    `python3 "$SKILL_DIR/lib/baseline.py" snapshot`
@@ -481,7 +482,7 @@ the results to `<output_dir>`:
 
 - `security-audit-report.md`: for people
 - `findings.json`: the fix list, for the next agent
-- `findings.sarif`: confirmed findings only
+- `findings.sarif`: checked findings, and any rated high or critical
 - `security-audit-baseline.json`: commit it, so the next audit is cheap
 
 Tell the user, in this order and in plain words:

@@ -5,8 +5,8 @@ mode called `delta`; `mode: delta` now means `mode: update`.
 
 | Mode | Question | Agents | Saves a baseline |
 |---|---|---|---|
-| `update` | What changed since the last audit, and are the open findings there still open? | one per changed area, a plain reader for the changed files, and a second look at the risky ones | yes |
-| `diff` | Does this branch make anything worse? | one, plus one to attack serious findings | no |
+| `update` | What changed since the last audit, and are the open findings there still open? | one per changed area, a plain reader for the changed files, a second look at the risky ones, then sorting and proving | yes |
+| `diff` | Does this branch make anything worse? | one, plus one to prove what is new and serious | no |
 | `fix-check` | Does this branch really fix the findings it touches? | one | no |
 
 Run `update` often: weekly, or before a release. `diff` fits a pull request.

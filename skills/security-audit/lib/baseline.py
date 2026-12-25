@@ -33,7 +33,7 @@ FULL = AUDIT / "baseline.json"
 MAX_AGE_DAYS = 90
 CONFIG_RX = re.compile(r"(^|/)(nginx|caddy|apache|httpd)[^/]*$|\.config\.\w+$|(^|/)config/|(^|/)Dockerfile|docker-compose|"
                        r"^\.github/workflows/|\.(tf|bicep|bicepparam)$|(^|/)(k8s|helm|deploy)/", re.I)
-# What a later run needs. The committed copy leaves descriptions out.
+# What a later run needs. The committed copy leaves descriptions and attacks out: it says how to break in.
 PRUNED = ("id", "fingerprint", "title", "severity", "severity_asserted", "severity_computed", "confidence", "evidence_class",
           "category", "cwe", "file", "line", "partition", "first_seen_at", "severity_history", "lifecycle", "rule_family", "line_hash", "accepted_hash", "protected_by", "also_cwe", "attacked", "root_cause")
 
@@ -346,7 +346,7 @@ def save(doc):
     """Write both copies, through the credential gate."""
     small = {k: v for k, v in doc.items() if k not in ("refuted_retained", "closed", "config")}
     small["config"] = {}
-    small["root_causes"] = [{k: x[k] for k in ("id", "title", "today", "without_guardrail") if x.get(k)} for x in doc.get("root_causes") or []]
+    small["root_causes"] = [{k: x[k] for k in ("id", "title", "today", "without_guardrail", "fix") if x.get(k)} for x in doc.get("root_causes") or []]
     # enough to say "back again" on another clone
     small["closed"] = [{k: f[k] for k in ("fingerprint", "id", "file", "cwe", "category", "title", "first_seen_at") if f.get(k)}
                        for f in doc.get("closed") or []]

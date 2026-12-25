@@ -244,6 +244,17 @@ Run on the commit that run B audited, without giving v3 that report.
 One codebase is not proof. Run a second, in a different stack, before tagging
 v3.0. Run B is itself incomplete, so extra confirmed findings count for v3.
 
+**What happened (2026-12-25).** Two of these conditions were not met, and the owner
+decided to release anyway and test on real products next:
+
+- *Better than no skill:* missed on RealVuln's own score. The skill found more of the
+  listed flaws than the plain prompt and reported far more besides. Most of a sample of
+  those turned out to be true, which the score counts as errors. See
+  [BENCHMARKS.md](BENCHMARKS.md). The goal became finding the most real issues, sorted
+  so that they can be dealt with, not the best score.
+- *A second codebase before tagging:* only small benchmark apps so far. No large
+  codebase has been audited with the released version.
+
 ## 9. Decisions
 
 1. **Copilot CLI:** best effort, with a compatibility test and no accuracy claims.

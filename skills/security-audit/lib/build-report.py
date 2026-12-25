@@ -142,6 +142,8 @@ def cause_block(i, x, mine):
            f"checked: {checked(mine)}\n"]
     if x.get("attack"):
         out.append(f"**Attack:** {cell(x['attack'])}\n")
+    else:
+        out.append("**Attack:** not in the committed baseline, which leaves attacks out. The full audit's report has it.\n")
     if x.get("rerated"):
         out.append(f"**After checking:** {cell(x['rerated'])}\n")
     if x.get("fix"):
@@ -320,7 +322,7 @@ def fixlist(b, plan):
 
 def sarif(b):
     live = sort([r for r in b["judgement"] + b["scanner"] if severity(r) != "INFO" and r.get("confidence") in ("CONFIRMED", "LIKELY")
-                 and (checked([r]) == "yes" or r["evidence_class"] == "external_scanner" or RANK[severity(r)] >= RANK["HIGH"])])
+                 and (checked([r]) == "yes" or RANK[severity(r)] >= RANK["HIGH"])])
     rules, results = {}, []
     for r in live:
         s = severity(r)

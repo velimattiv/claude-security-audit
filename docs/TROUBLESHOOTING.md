@@ -175,9 +175,10 @@ finding breaks validation. If `gh api` / GitHub Action upload errors:
   in `.claude-audit/current/partitions.json` and run `baseline.py changes` again.
 - **"the baseline has no file hashes and its commit is not in this clone"**: a v2
   baseline and a shallow clone. Fetch the full history, or run a full audit.
-- **"no baseline is written: a serious finding was lowered"**: record why, with
-  `baseline.py decide`, or let the verifying agent give its reason. Do not delete
-  the old baseline to make the message go away.
+- **"no baseline is written: a serious finding was lowered"**: let the agent that
+  checks it say why, in the `why` of its verdict, and merge again. Accepting the
+  finding with `baseline.py decide` also clears the message, but then you accept the
+  risk. Do not delete the old baseline to make the message go away.
 - **"no common history with origin/main"** in CI: check out with `fetch-depth: 0`.
 
 ## The audit stopped in the middle
