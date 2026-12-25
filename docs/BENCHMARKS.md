@@ -1,21 +1,64 @@
 # How good is this skill?
 
-**Honest answer: we do not know yet.** What follows is what we have, what it is
-worth, and how to find out.
+**Honest answer: on small applications it finds a little more than the same model with
+a plain prompt, costs several times as much, and listed far more. On large ones we do
+not know.** What follows is what was measured, good and bad.
 
-## What is known
+## What was measured
+
+December 2026, [RealVuln](https://github.com/kolega-ai/Real-Vuln-Benchmark), its own
+matcher, one run each. "Extra" is everything that matches no label. F3 punishes extras.
+
+**Five applications nobody had looked at before, 174 labelled flaws.** The pass mark was
+written down first: at least 10% more flaws than the plain prompt, and an F3 that is not
+lower. **The skill missed both.**
+
+| | Found | Extra | F3 | Cost at list price |
+|---|---|---|---|---|
+| Sonnet 5.6 (high), the benchmark's plain prompt | 120 | 226 | 62.8 | $4.89 |
+| A development version of v3, main list | 130 | 664 | 55.1 | $34.98 |
+| The same with its appendix | 142 | 886 | 54.7 | same |
+| Only v3's two reading passes, unsorted | 146 | 1225 | 49.7 | about $16 |
+
+**Most extras are not false.** Of 40 drawn at random and read against the code, 24 were
+real and worth fixing, 14 real but minor, 1 wrong and 1 could not be settled. The same
+person who wrote the skill read them. So the labels are incomplete, and F3 mostly
+measures how much a tool reports.
+
+**What changed because of it.** v3.0.0 no longer decides what is worth reporting. It sorts
+all findings into root causes, rates those, and has the serious ones proved:
+
+- Sorting was tried on the saved findings of one of the five applications, after they had
+  been proved: 183 findings became 60 root causes, 17 of them critical or high, for about
+  $1. 32 of the 33 labelled flaws found before could still be traced; proving had dropped
+  the other one.
+- Proving, on 24 claims of which 12 were false: Sonnet 5.6 (high) got all 24 right in
+  three runs out of three. On 856 real reports it disproved 23, among them some labelled flaws in
+  code that no request can reach today. Those now stay, marked as blocked.
+
+**v3.0.0 as released has not been scored.** The five applications helped to design it, so
+they cannot test it any more. That needs fresh ones.
+
+**Claude Code's `/security-review`,** on one of the five (37 labelled flaws, matched by
+hand for everyone): 20 and 21 flaws in short lists of 22 and 26, for $5.14 and $4.37. The
+plain prompt had 34 in 75 rows for $1.11, v3's reading passes 36. It is made for
+reviewing a change, not a whole application, and reports only what it is sure of.
+
+## What else is known
 
 - One audit of one 235,000-line TypeScript application. Its reviewers' findings
   were later checked by engineers: 86 of 89 serious ones were real. That was v2.5,
   with other models.
-- The agent setup v3 uses as its default ran once, on one large application. It
-  found serious flaws, at about a fifth of what an earlier all-Opus audit of another
-  codebase cost. Nobody knows what it missed.
+- An early v3 setup ran once on one large application. It found serious flaws, at about
+  a fifth of what an earlier all-Opus audit of another codebase cost. Nobody knows what
+  it missed, and the current version has not run on a large application yet.
 - The example application tests in `tests/e2e/` use Juice Shop, DVWA and crAPI.
   Their flaws are described all over the internet, so a model may recognise them
   instead of finding them. They show that the skill runs, not that it is good.
 
-None of this compares the skill with another tool, or with no tool at all.
+**When a plain prompt is enough:** one small application, once. The skill is meant for
+what a prompt does not do: code that does not fit one session, decisions that are
+remembered, cheap updates, and a list that can be worked through.
 
 ## The comparison that matters
 
@@ -51,8 +94,7 @@ alarms. "Access control" is how many of the labelled flaws of that kind were fou
 So a plain prompt is already a serious competitor, scanners find no access control
 flaws at all, and access control is where everyone has the most room.
 
-**This skill has no score yet.** It would be dishonest to put it in this table
-before it has one.
+**This skill is not in this table:** its runs used other applications.
 
 ## Running it
 

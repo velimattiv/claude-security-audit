@@ -5,10 +5,11 @@ and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [3.0.0] — unreleased
+## [3.0.0] — 2026-12-25
 
-Cheap enough to run often, and quieter. Tested offline; not yet run with a real
-model from start to finish.
+Root causes first, and cheap enough to run often. Its reading passes ran on six benchmark
+applications. The new sorting and proving steps were tried on saved findings of those. The whole has not
+run on a large codebase yet. [docs/BENCHMARKS.md](docs/BENCHMARKS.md) has the results.
 
 ### Added
 
@@ -65,12 +66,17 @@ model from start to finish.
 
 - **The review is built around a plain prompt.** On a benchmark application that
   found more than the skill's own dozen agents, for a fraction of the cost. Sonnet
-  now reads everything plainly, Opus reads it function by function and judges
-  every candidate: real, a repeat, worth fixing? Minor points go to an appendix.
+  now reads everything plainly, and Opus reads it function by function.
   Specialists run on large projects only. Projects up to 12,000 lines skip the inventory phases.
+- **The report starts with root causes.** Opus sorts every finding under the cause
+  behind it and rates each cause twice: today, and without the control that stops it
+  now. Sonnet then proves or disproves the findings of the serious ones.
+  `prove --rest` checks the others, for a price the audit prints first. Unchecked
+  findings are marked, never hidden or called minor. `baseline.py decide` takes a whole
+  root cause.
 - **Models and effort are chosen per role** instead of the largest for everything.
   `.claude-audit/config.json` overrides them.
-- **`findings.sarif` holds confirmed findings only.** Before, it held every raw
+- **`findings.sarif` holds checked and serious findings only.** Before, it held every raw
   scanner result, which flooded one project's alert list. The CI example no longer
   uploads anything.
 - **The mechanical data-exit and list checks give leads, not findings.** They were

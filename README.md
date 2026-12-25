@@ -10,10 +10,14 @@ whole codebase once, then only what changes.
 - **Agents read the code, in 12 categories**: access control, record ownership,
   lists that return too much, injection, tokens, secrets, cryptography,
   deployment, supply chain, AI features and agents, and more.
-- **A separate agent tries to disprove every serious finding.** What it disproves is
-  reported as disputed, with what it examined.
-- **Severity is computed** from what each flaw needs and gives, so two small flaws
-  that combine into a serious one are rated as serious.
+- **You get root causes, agents get findings.** Everything found is sorted under the
+  root cause behind it. The first page holds the serious ones, in order, each with
+  the attack and the fix. Nothing is left out: the rest follows below it.
+- **Rated twice:** how bad it is today, and how bad once the control that stops it now
+  falls away. So a flaw behind a guardrail stays visible.
+- **Other agents check the serious findings** against the code. What they disprove is
+  listed as disputed, with what they examined. The rest says "not checked yet", and the
+  audit tells you what checking it would cost.
 - **It says what it did not cover.** A missing scanner, a failed agent or an unread
   area is listed in the report.
 - **It remembers.** Open, fixed, accepted and dismissed findings carry over, so the
@@ -21,19 +25,21 @@ whole codebase once, then only what changes.
 
 It is MIT licensed, runs locally, and uploads nothing unless you ask.
 
-> **How good is it?** Measured on one large codebase so far, which is not enough to
-> promise anything. [docs/BENCHMARKS.md](docs/BENCHMARKS.md) says what is known, what
-> is not, and how to measure it against other tools yourself.
+> **How good is it?** On five small benchmark applications a development version found 8%
+> more labelled flaws than the same model with a plain prompt, at seven times the cost and
+> with a much longer list. The released version has not been scored, nor run on a large
+> codebase. [docs/BENCHMARKS.md](docs/BENCHMARKS.md) has the numbers, good and bad. For one
+> small application, once, a plain prompt may be all you need.
 
 **GitHub Copilot CLI** is supported on a best-effort basis: the installer and
 instructions are tested, the quality of its audits is not.
 
 ## Version
 
-- **v3.0.0** (current, not released yet) — **Cheap enough to run often.** New
+- **v3.0.0** (current) — **Root causes first, and cheap enough to run often.** New
   `update`, `diff` and `fix-check` modes. Scripts now plan, merge, compare and
   report. Models are chosen per role. Raw scanner output no longer reaches
-  the SARIF file. See the [CHANGELOG](CHANGELOG.md#300--unreleased) and the
+  the SARIF file. See the [CHANGELOG](CHANGELOG.md#300--2026-12-25) and the
   [plan](docs/EPIC-v3-lean-audit.md).
 - **v2.6.1** — **Credential containment.** Through v2.6.0 the audit
   copied gitleaks' verbatim `region.snippet.text` into `findings.sarif` and then
@@ -159,7 +165,8 @@ instructions are tested, the quality of its audits is not.
 | Read across areas for access control, ownership, injection and lists (large projects) | Sonnet agents, high effort |
 | Read the riskiest functions again, and settle what was unclear (large projects) | Opus agents |
 | Check scanner hits and close gaps | the lead session |
-| Decide what is real, what is a repeat and what is worth fixing | an Opus agent |
+| Sort every finding under its root cause, and rate the causes | an Opus agent |
+| Prove or disprove the findings of serious root causes, and the rest on request | Sonnet agents, high effort |
 | Merge, compare with the last audit, rate, report, save the baseline | script |
 
 **Cost.** The first full audit of a 235,000-line application (excluding tests) took
