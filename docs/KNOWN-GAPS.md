@@ -504,15 +504,15 @@ claim to spot-check, not a result.
 
 ## v3.0 — lean audit
 
-### 34. Measured on small applications only
+### 34. What it misses on a large application is not known
 
 The benchmark scores in [BENCHMARKS.md](BENCHMARKS.md) are for applications of a few
-thousand lines. Nobody has measured what it misses on a large one.
+thousand lines. It runs on large ones, but nobody has counted what it misses there.
 
 ### 35. The cost estimate rests on a few runs
 
-It scales the cost per agent between a 2,500-line and a 235,000-line project and prints
-a wide range. It does not count the lead session, which was a real part of the bill.
+It scales the cost per agent between small and large projects and prints a wide range,
+the leading session included. The price of a single agent can be well off.
 
 ### 36. Models are planned, not verified
 

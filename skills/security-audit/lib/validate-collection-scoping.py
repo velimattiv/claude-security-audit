@@ -171,10 +171,7 @@ _PERMISSION_FIELD_RE = re.compile(
 
 # --- Deterministic candidate extraction ------------------------------------
 # Anchors are per-ecosystem list-query shapes. Precision matters more than
-# breadth here: every candidate must be classified by an agent, so a noisy
-# anchor is a tax on every future run. Scope is restricted to handler files
-# (§_handler_files) — a route that Phase 2 never enumerated is caught by the
-# partition-coverage gate, not this one.
+# breadth here: a noisy anchor costs every reader of the list.
 _JS = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}
 _ANCHORS = [
     # (kind, regex, flags, restrict-to-extensions | None)
@@ -184,7 +181,9 @@ _ANCHORS = [
     ("orm_list", r"\.select\s*\(", 0, _JS),
     # Drizzle/Kysely/Knex list queries wrap across lines
     # (`db\n  .select({...})\n  .from(decks)`), so anchor `.from(table)` too.
-    ("orm_list", r"\.from\s*\(\s*[A-Za-z_$][\w$.]*\s*\)", 0, _JS),
+    # After a closing bracket only: `Array.from(x)` and `Buffer.from(x)` are no queries.
+    ("orm_list", r"\)\s*\.from\s*\(\s*[A-Za-z_$][\w$.]*\s*\)", 0, _JS),
+    ("orm_list", r"\.selectFrom\s*\(", 0, _JS),
     ("orm_list", r"\.query\.\w+\.findMany\b", 0, _JS),
     ("orm_list", r"\bprisma\.\w+\.findMany\b", 0, _JS),
     ("orm_list", r"getRepository\s*\([^)]*\)\s*\.find\s*\(", 0, _JS),
@@ -207,9 +206,11 @@ _ANCHORS = [
     ("orm_list", r"\.objects\.all\s*\(\s*\)", 0, {".py"}),
     ("orm_list", r"\.objects\.filter\s*\(", 0, {".py"}),
     ("orm_list", r"\.objects\.exclude\s*\(", 0, {".py"}),
-    ("orm_list", r"\bsession\.query\s*\(", 0, {".py"}),
+    # Any receiver: `db.query(Loan)` is as common as `session.query(...)`.
+    ("orm_list", r"\bsession\.query\s*\(|\b\w+\.query\s*\(\s*(?:\w+\.)*[A-Z]\w*", 0, {".py"}),
+    ("orm_list", r"\b[A-Z]\w*\.query\b", 0, {".py"}),
     ("orm_list", r"\.scalars\s*\(", 0, {".py"}),
-    ("orm_list", r"\bselect\s*\(\s*[A-Z]\w*\s*\)", 0, {".py"}),
+    ("orm_list", r"\bselect\s*\(\s*(?:\w+\.)*[A-Z]\w*", 0, {".py"}),
     # Ruby (ActiveRecord) — anchored on a constant receiver so we don't match
     # every `.all` in the file.
     ("orm_list", r"\b[A-Z]\w*\.(?:all|where|order|pluck)\b", 0, {".rb"}),
@@ -225,10 +226,15 @@ _ANCHORS = [
     # Go
     ("orm_list", r"\.Find\s*\(\s*&", 0, {".go"}),
     ("orm_list", r"\bdb\.(?:Query|Select)\s*\(", 0, {".go"}),
-    # Raw SQL returning rows. Case-SENSITIVE on purpose: lower-case `select(` /
-    # `from(` in a JS query builder is already covered above, and matching it
-    # here again would double-count every ORM call as raw SQL.
-    ("raw_sql_list", r"\bSELECT\b[\s\S]{0,200}?\bFROM\b", 0, None),
+    # Raw SQL returning rows, in capitals. Long column lists are common, so the
+    # two words may stand far apart, but never in two statements.
+    ("raw_sql_list", r"\bSELECT\b[^;]{0,2000}?\bFROM\b", 0, None),
+    # In any case. A query starts a string, follows a bracket or continues a
+    # statement, and names a table. That keeps out query builders (covered
+    # above), imports, HTML and prose in comments.
+    ("raw_sql_list", r"(?:[`\"']|\(|\bas\s*\(|\bunion(?:\s+all)?|\))\s*select\s(?!\s*the\b)[^;`]{0,2000}?\bfrom\s+[\w\"'`$({\[]",
+     re.I, None),
+    ("raw_sql_list", r"^\s*select\s[^;]{0,2000}?\bfrom\s", re.I | re.M, {".sql"}),
     # GraphQL list fields — schema files only. In TS, `: [Foo]` is a tuple type,
     # not a list field, so restricting by extension is what keeps this precise.
     ("graphql_list", r":\s*\[\s*\w+!?\s*\]!?", 0, {".graphql", ".gql"}),
@@ -254,21 +260,6 @@ _TEST_PATH_RE = re.compile(
     r"\.(test|spec)\.[jt]sx?$|_test\.(py|go|rb|java)$|(^|/)test_[^/]+\.py$|"
     r"[A-Za-z0-9]Test\.(java|kt|cs)$|_spec\.rb$", re.IGNORECASE)
 
-# Handler-ish directories, used when no surface inventory is supplied.
-_HANDLER_PATH_RE = re.compile(
-    r"(^|/)(server/api|server/routes|api|routes|controllers?|handlers?|"
-    r"resolvers?|endpoints?|views|pages/api|app/api|graphql|rpc|"
-    r"functions|lambdas?)(/|$)", re.IGNORECASE)
-_HANDLER_FILE_RE = re.compile(
-    r"(^|/)(views|urls|routes|schema|resolver|controller|handler)s?\.[a-z]+$|"
-    r"[A-Za-z0-9](Controller|Resolver|Handler)\.[a-z]+$|"
-    # NestJS / Angular dot-segment convention: `users.controller.ts`. The
-    # alternatives above require the word to follow `/` or a PascalCase char,
-    # so a dot-separated segment matched neither.
-    r"[\w-]+\.(controller|resolver|handler|gateway|route)s?\.[a-z]+$",
-    re.IGNORECASE)
-
-
 def _is_skipped(rel: str) -> bool:
     """Skip-list applies to the path RELATIVE to the source root. Checking the
     absolute path would make the extractor silently blind to any repo that
@@ -277,16 +268,17 @@ def _is_skipped(rel: str) -> bool:
     return any(part in _SKIP_DIR_PARTS for part in Path(rel).parts)
 
 
-def _looks_like_handler(rel: str) -> bool:
-    return bool(_HANDLER_PATH_RE.search(rel) or _HANDLER_FILE_RE.search(rel))
+def is_server_code(rel: str) -> bool:
+    return Path(rel).suffix in _SOURCE_EXT and not _is_skipped(rel) and not _TEST_PATH_RE.search(rel)
 
 
 def handler_files(root: Path, surface_doc):
     """The file set candidate extraction runs over.
 
-    Union of (a) every `handler_file` in the Phase-2 surface inventory — the
-    precise set — and (b) files under handler-ish paths, so a route Phase 2
-    missed still yields candidates rather than silently contributing nothing."""
+    Every `handler_file` in the Phase-2 surface inventory, and all other server
+    code that is not a test. Handler-like paths alone are not enough: in many
+    projects the queries live in a repository layer, and following imports to it
+    breaks silently on path aliases."""
     files = {}
     for s in (surface_doc or {}).get("surfaces", []):
         hf = s.get("handler_file")
@@ -295,22 +287,31 @@ def handler_files(root: Path, surface_doc):
             if p.exists() and p.is_file():
                 files[_norm(p.relative_to(root))] = p
     for p in root.rglob("*"):
-        if not p.is_file() or p.suffix not in _SOURCE_EXT:
-            continue
         rel = _norm(p.relative_to(root))
-        if _is_skipped(rel) or _TEST_PATH_RE.search(rel):
-            continue
-        if _looks_like_handler(rel):
+        if is_server_code(rel) and p.is_file():
             files[rel] = p
     return files
 
 
-def extract_candidates(root, surface_doc=None):
-    """Deterministic collection-query candidates. Returns [{file, line, kind, snippet}]."""
+# Anything that could be raw SQL, noise included. Only to notice that the search above is blind here.
+_CRUDE_SQL_RE = re.compile(r"\bselect\s[^;]{1,2000}?\bfrom\s+[\w\"'`$({\[]", re.I)
+
+
+def crude_sql(path) -> bool:
+    """Does this file look as if it held an SQL query, judged as loosely as possible?"""
+    text = Path(path).read_text(encoding="utf-8", errors="replace")
+    return bool(_CRUDE_SQL_RE.search(re.sub(r"(?m)^\s*(?://|#|\*|/\*|import\b|--).*$", "", text)))
+
+
+def extract_candidates(root, surface_doc=None, files=None):
+    """Deterministic collection-query candidates. Returns [{file, line, kind, snippet}].
+
+    `files` replaces the search for files: a list of paths below root."""
     root = Path(root)
+    chosen = {f: root / f for f in files} if files is not None else handler_files(root, surface_doc)
     out = []
     seen = set()
-    for rel, path in sorted(handler_files(root, surface_doc).items()):
+    for rel, path in sorted(chosen.items()):
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
@@ -320,7 +321,7 @@ def extract_candidates(root, surface_doc=None):
             if exts is not None and path.suffix not in exts:
                 continue
             for m in rx.finditer(text):
-                line = text.count("\n", 0, m.start()) + 1
+                line = text.count("\n", 0, m.end() if kind == "orm_list" and m[0].startswith(")") else m.start()) + 1
                 key = (rel, line)
                 if key in seen:
                     continue

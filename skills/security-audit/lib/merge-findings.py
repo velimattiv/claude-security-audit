@@ -62,6 +62,7 @@ class Merge:
         self.base, self.decisions = baseline.previous()
         self.same = {}
         self.rated = set()  # findings a checker gave a rating of their own
+        self.joined = {}  # root causes that were joined into another: old id -> new id
         self.heard = set()  # findings that a verdict of this run was applied to
         self.run = (read_json(CUR / "phase-00-profile.json", {}) or {}).get("audit_id") or now()
         self.head = (git("rev-parse", "HEAD") or "").strip()
@@ -92,6 +93,28 @@ class Merge:
                     good.append(v)
             out.append((f, good))
         return out
+
+    @staticmethod
+    def unproven(v, had):
+        """What is missing before a rating of medium or worse counts as earned, or None. Without a new rating the old one stays: `had`."""
+        rating = v["proposed_severity"] if v["proposed_severity"] in RANK else had.get(v["id"])
+        if v["id"].startswith("RC-") or v["attacked"] not in ("confirmed", "partial") or RANK.get(rating, 0) < RANK["MEDIUM"]:
+            return None
+        limits = v.get("limits")
+        if not isinstance(limits, list) or any(not isinstance(x, dict) or not str(x.get("what") or "").strip() for x in limits):
+            return "no list `limits` of what makes the attack harder"
+        if not limits and not str(v.get("searched") or "").strip():
+            return "`limits` is empty and `searched` does not say where it looked"
+        for x in limits:
+            file, _, line = str(x.get("at") or "").strip().rpartition(":")
+            line = re.match(r"\d+", line)
+            lines = file_lines(file) if file and not Path(file).is_absolute() and ".." not in Path(file).parts else []
+            if not line or not 0 < int(line[0]) <= len(lines):
+                return f"no such place: {str(x.get('at'))[:80]!r}"
+            quote = re.sub(r"\s+", "", str(x.get("code") or ""))
+            if quote and quote not in re.sub(r"\s+", "", "".join(lines)):
+                return f"this is not what {str(x['at'])[:80]} says: {' '.join(str(x['code']).split())[:80]!r}"
+        return None
 
     def groups(self):
         """The entries of the sorting agents, in their order. Broken parts of an entry are left out."""
@@ -176,6 +199,14 @@ class Merge:
             if left:
                 self.repair.append(f"prove-{n}: {len(left)} findings have no verdict in verdicts-{n}.json that is one of {', '.join(VERDICTS)}: {', '.join(left[:5])}")
                 self.gap(f"checking, prove-{n}", f"no verdict on {len(left)} findings, such as {', '.join(left[:8])}; they stay, unchecked")
+        had = {r["id"]: r.get("severity") for f in CUR.glob("prove-in-*.json") for x in read_json(f)["root_causes"] for r in x["findings"]}
+        for f, entries in self.verdict_files():
+            bad = [(v["id"], why) for v in entries if (why := self.unproven(v, had))] if f.name.startswith("verdicts") else []
+            if bad:  # the finding and its verdict stay either way
+                self.repair.append(f"prove-{f.stem.removeprefix('verdicts-')}: {len(bad)} ratings of MEDIUM or above in {f.name} are not backed: "
+                                   + "; ".join(f"{i}: {why}" for i, why in bad[:5]))
+                self.gap(f"ratings in {f.name}", f"{len(bad)} are not backed by a complete list of what limits the attack, such as "
+                         f"{', '.join(i for i, _ in bad[:8])}. They may be too high")
         never = defaultdict(list)
         for (area, cat) in planned:
             if (area, cat) not in done:
@@ -210,10 +241,10 @@ class Merge:
                 self.repair.append(f"{f.name}: invalid: {why}")
                 self.gap(f"output {f.name}", f"some rows are invalid, read them by hand: {why}"[:400])
             for r in got:
-                r["_from"] = f.name
+                r["_from"], r["found_by"] = f.name, [self.finder(f.name)]
             rows += self.usable(got, f.name)
         cfg = self.said(CUR / "phase-06-config.json", dict).get("findings")
-        rows += self.usable([r for r in cfg if isinstance(r, dict)] if isinstance(cfg, list) else [], "phase-06-config.json")
+        rows += self.usable([{**r, "found_by": ["config"]} for r in cfg if isinstance(r, dict)] if isinstance(cfg, list) else [], "phase-06-config.json")
         for r in rows:
             r["file"] = norm_path(r["file"])
             r.pop("fingerprint", None)  # identity is computed here, never by an agent
@@ -241,6 +272,10 @@ class Merge:
                 self.renamed[(name.split(":")[0], name)] = r["id"]
             ids.add(r["id"])
         return rows, leads
+
+    def finder(self, name):
+        """The agent that was to write this file."""
+        return next((a["id"] for a in self.plan["agents"] if name in a["outputs"]), Path(name).stem.removeprefix("phase-05-"))
 
     @staticmethod
     def complete(rows, agent):
@@ -297,6 +332,8 @@ class Merge:
         if not drop.get("protected_by"):  # one reviewer sees a way past the control
             keep.pop("protected_by", None)
         keep["aliases"] = sorted({*(keep.get("aliases") or []), drop["id"], *(drop.get("aliases") or [])} - {keep["id"]})
+        if keep.get("found_by") or drop.get("found_by"):
+            keep["found_by"] = sorted({*(keep.get("found_by") or []), *(drop.get("found_by") or [])})
         keep["owasp_ids"] = sorted({*(keep.get("owasp_ids") or []), *(drop.get("owasp_ids") or [])})
         sites = list(keep.get("sibling_sites") or [])
         have = {(norm_path(s.get("file")), s.get("line")) for s in sites} | {(keep["file"], keep["line"])}
@@ -414,6 +451,11 @@ class Merge:
                     r["protected_by"] = str(v["protected_by"])[:300]
                 elif a == "confirmed":  # no control stops it, whatever its finder thought
                     r.pop("protected_by", None)
+                limits = v.get("limits")
+                if a != "refuted" and isinstance(limits, list):
+                    r["limits"] = [{k: str(x[k])[:300] for k in ("what", "at", "code") if x.get(k)} for x in limits if isinstance(x, dict)][:10]
+                    if not limits and v.get("searched"):
+                        r["limits_searched"] = str(v["searched"])[:400]
                 for k in ("preconditions", "postconditions"):
                     if v.get(k):
                         r[k] = v[k]
@@ -551,7 +593,7 @@ class Merge:
                          ("confidence", "LIKELY"), ("evidence_class", "agent_judgement"), ("partition", "global"),
                          ("category", "config"), ("cwe", "CWE-1007"), ("line", 1)):
                 row.setdefault(k, v)
-            row.pop("severity_computed", None)
+            row.pop("severity_computed", None), row.pop("found_by", None)  # nobody found it this time
             row["line_hash"] = f.get("line_hash") or hash_at(f)
             line = next((s.get("line") for s in said if isinstance(s.get("line"), int) and s["line"] > 0), None)
             if line:
@@ -641,6 +683,7 @@ class Merge:
                     placed.add(id(r))
                     r["root_cause"] = rid
 
+        self.join_roots(roots, weighed, rows, worse)
         # who checked its findings may correct the rating, with a reason. A big cause can have several checkers: the worst answer counts,
         # and so does every finding that none of them saw
         answers, handed, verdicts = defaultdict(list), set(), self.verdict_files()
@@ -651,8 +694,8 @@ class Merge:
                     handed |= {id(by[r["id"]]) for r in x["findings"] if r["id"] in by}
         for f, entries in verdicts:
             for v in entries:
-                if v["id"] in roots:
-                    answers[v["id"]].append((v["proposed_severity"].lower(), str(v["why"])[:300]))
+                if (rid := self.joined.get(v["id"], v["id"])) in roots:
+                    answers[rid].append((v["proposed_severity"].lower(), str(v["why"])[:300]))
 
         live = [r for r in rows if r["run_status"] in ("new", "open", "reopened", "accepted") and r.get("attacked") != "refuted"
                 and r["category"] != "methodology"]
@@ -672,7 +715,7 @@ class Merge:
             if x.get("auto") or not mine:
                 continue
             own = [r for r in todo if r.get("own_rating")]
-            gone = [f for f in base.get("findings_carryover") or [] if f.get("root_cause") == x["id"] and f.get("fingerprint") not in still
+            gone = [f for f in base.get("findings_carryover") or [] if self.joined.get(f.get("root_cause"), f.get("root_cause")) == x["id"] and f.get("fingerprint") not in still
                     and not baseline.is_accepted(f)]
             refuted = [r for r in rows if r.get("root_cause") == x["id"] and r.get("attacked") == "refuted" and r["id"] in self.heard]
             told = answers.get(x["id"]) or []
@@ -696,9 +739,34 @@ class Merge:
         used = {r["root_cause"] for r in live}
         out = sorted((x for x in roots.values() if x["id"] in used),
                      key=lambda x: (SCALE.index(x["today"]), SCALE.index(x["without_guardrail"]), x["order"], x["id"]))
-        write_json(CUR / "root-causes-idle.json", [x for i, x in old.items() if i not in used])  # the sorting agent can use them again
+        write_json(CUR / "root-causes-idle.json", [x for i, x in old.items() if i not in used and i not in self.joined])  # the sorting agent can use them again
         write_json(CUR / "root-causes.json", [{k: v for k, v in x.items() if k != "order"} for x in out])
         return out
+
+    def join_roots(self, roots, weighed, rows, worse):
+        """Root causes that an agent found to be the same become one. Every finding stays, and so does the worst rating."""
+        for f in sorted(CUR.glob("joins-*.json")):
+            for x in self.said(f):
+                same = x.get("same") if isinstance(x.get("same"), list) else []
+                keep = self.joined.get(x.get("keep"), x.get("keep")) if isinstance(x.get("keep"), str) else None
+                for i in [self.joined.get(i, i) for i in same if isinstance(i, str)]:
+                    if i == keep:
+                        continue
+                    if i not in roots or keep not in roots:
+                        print(f"note: {f.name}: {keep} / {i} not found; both stay as they are")
+                        continue
+                    a, b = roots[keep], roots.pop(i)
+                    a.update(order=min(a["order"], b["order"]), today=worse(a["today"], b["today"]),
+                             without_guardrail=worse(a["without_guardrail"], b["without_guardrail"]),
+                             also=[*(a.get("also") or []), b["title"], *(b.get("also") or [])][:20])
+                    a.pop("auto", None)
+                    if i in weighed or keep in weighed:
+                        weighed[keep] = worse(weighed.get(keep), weighed.pop(i, None))
+                    self.joined.update({k: keep for k, v in self.joined.items() if v == i})
+                    self.joined[i] = keep
+        for r in rows:
+            if r.get("root_cause") in self.joined:
+                r["root_cause"] = self.joined[r["root_cause"]]
 
     def rerate(self, r, severity, kind, why):
         r.setdefault("severity_history", []).append({"run_id": self.run, "severity": severity, "reason": why[:400], "reason_kind": kind})
@@ -754,6 +822,8 @@ def main():
     theirs = [f for f in tracked(AUDIT) if f.lower().rsplit("/", 1)[-1] not in ("config.json", "ignore.txt", "baseline.json")]
     if theirs:
         m.gap("files committed in .claude-audit", f"that folder belongs to the audit, so nobody read them: {', '.join(theirs[:10])}")
+    if why := (read_json(CUR / "github-settings.json", {}) or {}).get("not_read"):
+        m.gap("live settings on GitHub", f"not read: {'; '.join(why)}. What the workflow files say may not be what is enforced"[:600])
     if stray := stray_links():
         m.gap("links that leave the project", f"not read: {', '.join(stray[:10])}")
     ch = read_json(CUR / "changes.json", {}) or {}

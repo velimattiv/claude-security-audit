@@ -450,17 +450,16 @@ for art in phase-04-redaction.json deliverable-gate.json baseline-gate.json; do
     || bad "manifest does not declare $art (step files mandate it)"
 done
 
-# R1 finding F3: the gitignore recipe must not write jq errors into .gitignore.
 # R2 finding E: a bare `>` redirect truncates the summary before the redactor
 # runs, so a failed pass leaves an empty file that satisfies the manifest check.
 grep -q "phase-04-redaction.json.tmp" "$STEPS/phase-04-scanners.md" \
   && ok "4.4b writes the redaction summary via a temp file, not a bare redirect" \
   || bad "4.4b truncates phase-04-redaction.json before the redactor runs"
 
-grep -q "config.json 2>/dev/null || echo docs/security-audit-output" \
-     "$REPO_ROOT/skills/security-audit/workflow.md" \
-  && ok "3.5b resolves output_dir defensively" \
-  || bad "3.5b jq call has no fallback; a missing config.json corrupts .gitignore"
+# The audit leaves the project's own .gitignore alone (tests/test-audit-scripts.py runs it).
+grep -rq ">> .gitignore" "$REPO_ROOT/skills/security-audit" --include=*.md --include=*.py --include=*.sh \
+  && bad "something still writes to the project's .gitignore" \
+  || ok "nothing writes to the project's .gitignore"
 
 echo
 if [ "$fails" -eq 0 ]; then

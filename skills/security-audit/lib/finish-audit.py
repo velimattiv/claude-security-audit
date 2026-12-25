@@ -15,13 +15,14 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from audit_common import (is_protected, CUR, LIB, RANK, SEVERITIES, die, fingerprint, load_sibling, no_links, now, output_dir, plain, read_json,  # noqa: E402
+from audit_common import (is_protected, keep_out_of_git, CUR, LIB, RANK, SEVERITIES, die, fingerprint, load_sibling, no_links, now, output_dir, plain, read_json,  # noqa: E402
                           read_jsonl, severity, write_json, write_jsonl, write_text)
 
 ROWS = CUR / "phase-07-findings-computed.jsonl"
 LEAK = CUR / "self-leak.jsonl"
 MARKER = CUR / "phase-07-gate-fired.marker"
-OUTPUTS = {"phase-07-report.md": "security-audit-report.md", "findings.json": "findings.json", "findings.sarif": "findings.sarif"}
+OUTPUTS = {"phase-07-report.md": "security-audit-report.md", "phase-07-details.md": "security-audit-details.md",
+           "findings.json": "findings.json", "findings.sarif": "findings.sarif"}
 
 
 def run(script, *args, ok=(0,)):
@@ -77,7 +78,7 @@ def with_root_cause():
 
 def credential_gate():
     """Nothing an agent wrote may carry a credential out of this directory."""
-    files = [p for g in ("phase-0[5-7]*.json*", "phase-07-report.md", "findings.*", "verdicts-*.json", "group*.json", "prove-in-*.json", "root-causes.json", "inspect-*.json", "unsure-*.json",
+    files = [p for g in ("phase-0[5-7]*.json*", "phase-07-report.md", "phase-07-details.md", "findings.*", "verdicts-*.json", "join*.json", "github-settings.*", "group*.json", "prove-in-*.json", "root-causes.json", "inspect-*.json", "unsure-*.json",
                          "scanner-findings.jsonl", "report-summary.md", "coverage-gaps.json", "phase-06-stride/*.md")
              for p in CUR.glob(g) if p.is_file()]
     r = run("verify-deliverable.py", "--redact", "--json-report", CUR / "deliverable-gate.json", *files, ok=(0, 3))
@@ -122,6 +123,7 @@ def main():
         MARKER.unlink()
         print("WARNING: an agent wrote a credential into the audit files. It was removed; rotate it. The report says where.")
 
+    keep_out_of_git()
     out = Path(output_dir())
     if diff:
         out = out / "last-diff"

@@ -27,7 +27,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from audit_common import (AUDIT, CUR, LIB, RANK, Partitions, die, file_hash, git, load_sibling,  # noqa: E402
                           norm_path, now, output_dir, own_output, parse_time, plain, file_lines, identity, read_json, read_jsonl, repo_files,
-                          reviewable, risk_score, stray_links,
+                          keep_out_of_git, reviewable, risk_score, stray_links,
                           severity, version, write_json)
 
 FULL = AUDIT / "baseline.json"
@@ -182,6 +182,7 @@ def previous():
 
 
 def snapshot():
+    keep_out_of_git()
     files = {f: file_hash(f) for f in repo_files()}
     write_json(CUR / "file-hashes.json", {"at": now(), "run": uuid.uuid4().hex, "git_head": (git("rev-parse", "HEAD") or "").strip(), "files": files})
     print(f"{len(files)} files recorded")

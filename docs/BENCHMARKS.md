@@ -2,7 +2,7 @@
 
 **Honest answer: on small applications it finds somewhat more than the same model with
 a plain prompt, costs several times as much, and lists far more, sorted by root cause.
-On large ones we do not know.** What follows is what was measured, good and bad.
+On large ones it runs and finds serious flaws, but nobody has measured what it misses.** What follows is what was measured, good and bad.
 
 ## What was measured
 
@@ -66,7 +66,14 @@ reviewing a change, not a whole application, and reports only what it is sure of
   with other models.
 - An early v3 setup ran once on one large application. It found serious flaws, at about
   a fifth of what an earlier all-Opus audit of another codebase cost. Nobody knows what
-  it missed, and the current version has not run on a large application yet.
+  it missed.
+- What a full audit costs, very roughly and at list price: a small project (up to 12,000
+  lines) $3 to $10 in 10 to 20 minutes, a middle one (about 40,000) $30 to $80 in about
+  half an hour, a large one (100,000 to 250,000) $60 to $200 in about an hour. The middle
+  one is an estimate.
+- **Its ratings were too high.** When an independent reader checked serious findings of
+  v3.0.0 by hand, the mechanisms held, but ratings often left out something that limits
+  the attack. v3.0.1 makes the checker list those. How much that helps is not measured yet.
 - The example application tests in `tests/e2e/` use Juice Shop, DVWA and crAPI.
   Their flaws are described all over the internet, so a model may recognise them
   instead of finding them. They show that the skill runs, not that it is good.

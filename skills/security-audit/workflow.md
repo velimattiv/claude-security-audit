@@ -251,11 +251,10 @@ Before any phase runs:
 3. **Snapshot.** Record what every file looked like when the audit began, so a
    file edited while agents read it counts as changed next time:
    `python3 "$SKILL_DIR/lib/baseline.py" snapshot`
-4. **Gitignore hygiene.** If `.claude-audit/` is not in the user's
-   `.gitignore`, append it and commit a message to the user reporting the
-   addition. This covers the blackboard only — `<output_dir>` is not resolved
-   yet at this point and gets its own hygiene step in §3.5, which is where the
-   v2.6.0 leak actually landed.
+4. **Nothing to do for git.** The snapshot also has git ignore `.claude-audit/`, through
+   `.git/info/exclude`: local, never committed. Do not add lines to the project's
+   `.gitignore`. That would be a change to the project, and makes a pull request with
+   nothing but the report count as code.
 
 ## 2. Phase Plan
 
@@ -268,7 +267,7 @@ Before any phase runs:
 | 4 | External Inputs (scanners) | `steps/phase-04-scanners.md` | `phase-04-scanners/*.sarif` |
 | 5 | Deep Dives | `steps/phase-05-deepdives.md` | `agent-plan.json`, `phase-05-<cat>-<partition>[.suffix].jsonl` |
 | 6 | Config, exposure, privacy | `steps/phase-06-config.md` | `phase-06-config.json` |
-| 7 | Synthesis & Report | `steps/phase-07-synthesis.md` | `phase-07-report.md`, `findings.json`, `findings.sarif`, `phase-07-severity-gate.json` |
+| 7 | Synthesis & Report | `steps/phase-07-synthesis.md` | `phase-07-report.md`, `phase-07-details.md`, `findings.json`, `findings.sarif`, `phase-07-severity-gate.json` |
 | 8 | Baseline Persistence | `steps/phase-08-baseline.md` | `baseline.json`, `<output_dir>/security-audit-baseline.json` |
 
 Every phase runs in every mode, but a cheap mode does much less in each: see §4.
@@ -306,43 +305,19 @@ value. Deliverables are written to `<output_dir>/` as the final step of
 Phase 7 / Phase 8, AFTER the canonical `.claude-audit/current/` copies exist
 (blackboard-first).
 
-### 3.5b Gitignore hygiene for `<output_dir>` (v2.6.1)
+### 3.5b The machine files in `<output_dir>`
 
-Once `output_dir` is resolved, apply the machine-artifact ignore recipe from
-[lib/output-routing.md](lib/output-routing.md) if it is not already present:
+`baseline.py snapshot` and `finish-audit.py` have git ignore the SARIF file,
+`findings.json` and `last-diff/` in `<output_dir>`, again through `.git/info/exclude`.
+They are bulky and change with every run. The report, the details and the pruned
+baseline stay visible to git on purpose: a committed baseline is what makes
+`mode: update` work on a fresh clone (`lib/output-routing.md`).
 
-```bash
-# Same defensive form as §7.10 and §8.4. Without the fallback, a missing
-# config.json makes jq print its error to stdout and the printf below writes
-# that error text into .gitignore as an ignore pattern -- so the recipe silently
-# never applies.
-OUT=$(jq -r '.output_dir // "docs/security-audit-output"' .claude-audit/config.json 2>/dev/null || echo docs/security-audit-output)
-[ -n "$OUT" ] || OUT=docs/security-audit-output
-if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  git check-ignore -q "$OUT/findings.sarif" || {
-    printf '\n# claude-security-audit: machine artifacts\n%s/*.sarif\n%s/findings.json\n%s/last-diff/\n' "$OUT" "$OUT" "$OUT" >> .gitignore
-    echo "Added the audit's machine files in $OUT to .gitignore"
-  }
-fi
-```
+This is not what keeps credentials out of them. `§4.4b` strips them at ingest, and
+`lib/verify-deliverable.py` checks every file before it is written.
 
-Report the addition to the user; do not do it silently. If the repository is
-public, say that the report will be public with it, and offer an ignored output
-directory (`lib/output-routing.md`).
-
-**Why this step exists.** §1 step 4 has gitignored `.claude-audit/` since v2.1,
-and `<output_dir>` — the directory whose entire purpose is to be committed —
-had no equivalent. Through v2.6.0 the consolidated `findings.sarif` carried
-gitleaks' verbatim `region.snippet.text`, so the audit committed live
-credentials that the audited repo had correctly kept untracked. `§4.4b` now
-strips them at ingest and `lib/verify-deliverable.py` gates the write, so this
-step is defence in depth rather than the fix. It is still worth doing: the
-machine artifacts are bulky, churn every run, and nobody reviews them in a PR.
-
-The human report and the pruned baseline stay **tracked** deliberately — a
-committed baseline is what makes `mode: update` work on a fresh clone with no
-arguments (`lib/output-routing.md`), and both are gated before they are
-written.
+If the repository is public, say that the report will be public once it is committed,
+and offer an output directory outside it.
 
 ## 4. Modes
 
@@ -368,7 +343,7 @@ phases 0 to 3 are done, go on with step 2 below. LARGE: go on as written here.
 1. Phases 0 to 3 as written in their files. In Phase 1 also set `review` and
    `focus` on each partition (§1.2b there): this is what aims the reviewers.
 2. `run-scanners.py` (Phase 4). It can run in the background while you do 3.
-3. Write `.claude-audit/current/project-rules.md` (Phase 5, step 1).
+3. Write `.claude-audit/current/project-rules.md` and run `github-settings.py` (Phase 5, step 1).
 4. `inventory.py split`, then `baseline.py known` if an earlier baseline exists,
    then `plan-agents.py plan`. Tell the user the number of agents and the cost
    range it prints, and go on without waiting.
@@ -390,7 +365,7 @@ Only when a baseline exists; otherwise say so and offer a full audit.
    new files that belong to no area (add them to `partitions.json`, run again),
    or a full audit. Tell the user why before starting a full audit instead.
 3. Correct the rows of `phase-02-surface.json` for changed route files, and keep the others. Run the scanners.
-4. `project-rules.md`, then `plan-agents.py plan --mode update`, and go on as in
+4. `project-rules.md` and `github-settings.py`, then `plan-agents.py plan --mode update`, and go on as in
    full from step 6. No agents planned is a valid result: go to step 8.
 
 ### diff and fix-check
@@ -475,7 +450,8 @@ artifact; everything else stays on disk.
 `finish-audit.py` writes the canonical copies to `.claude-audit/current/` and
 the results to `<output_dir>`:
 
-- `security-audit-report.md`: for people
+- `security-audit-report.md`: for people, short: what to decide, and what was not covered
+- `security-audit-details.md`: every finding with its places and fix, for whoever does the fixing
 - `findings.json`: the fix list, for the next agent
 - `findings.sarif`: checked findings, and any rated high or critical
 - `security-audit-baseline.json`: commit it, so the next audit is cheap
@@ -488,6 +464,9 @@ Tell the user, in this order and in plain words:
 3. New, fixed and still open compared with the last audit.
 4. Where the report is.
 5. If the credential gate fired: which credential to rotate.
+
+Commit the results or open a pull request only when the user asks. It holds documents
+only, so it is done once it is open: do not wait for its tests.
 
 **Then ask one question** (skip it when `AUDIT_NONINTERACTIVE=1`, and when there
 is nothing open). In Claude Code use the question tool.

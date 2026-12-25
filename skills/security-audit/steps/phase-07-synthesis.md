@@ -63,7 +63,8 @@ and a SARIF 2.1.0 file.
 - `phase-00-profile.json`, `partitions.json`, `phase-02-surface.json`
 
 **Outputs.**
-- `.claude-audit/current/phase-07-report.md` — the full, structured report.
+- `.claude-audit/current/phase-07-report.md` — the report: root causes, open questions, gaps.
+- `.claude-audit/current/phase-07-details.md` — every finding, and the rest behind the report.
 - `.claude-audit/current/findings.json` — the fix list.
 - `.claude-audit/current/findings.sarif` — SARIF 2.1.0: checked findings, and any rated high or critical.
 - Copies of these under `<output_dir>`

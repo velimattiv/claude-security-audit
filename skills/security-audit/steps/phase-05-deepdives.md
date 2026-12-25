@@ -10,12 +10,22 @@ own documents and check it against the code:
   invoice by design");
 - which data would hurt, and whom, if it got out;
 - who is trusted, and what is outside the project's control;
-- what the project already accepted, with the document that says so;
+- what the project already accepted, with the document that says so. **Accepted for
+  what, and does that hold where the real data is?** A risk accepted for a sandbox with
+  invented data is not accepted for production. Write down which one it was;
 - any claim in the documents that the code does not keep. That is a lead.
+
+Then run `github-settings.py`. It reads the branch rules, environments and workflow
+permissions that GitHub enforces today, with your own `gh` sign-in and without changing
+anything, and adds them to every agent's brief. A workflow file alone does not say whether
+its danger is real. What it cannot read becomes a gap. Elsewhere than on GitHub it does nothing.
 
 **2. Plan.** `plan-agents.py plan` writes `agent-plan.json`, `brief.md` and the
 prompts. Look at its table: is any large or exposed area guessed wrong? Fix
-`review` or `focus` in `partitions.json` and plan again.
+`review` or `focus` in `partitions.json` and plan again. It also names the folders
+nobody reads because of their names (`mock/`, `fixtures/`, `build/`). Find out whether
+one of them is deployed or served. If so, give it a full-depth area that names it
+(`mock/**`), and plan again.
 
 **3. Start the agents** as `workflow.md §5` says (Claude Code's Agent tool, or
 GitHub Copilot CLI's task tool), `inventory` stage first.
@@ -47,6 +57,8 @@ agents it names, run `merge-findings.py`.
 2. `plan-agents.py group`: every finding goes under a root cause, rated twice: how bad
    it is today, and how bad once the control that stops it falls away.
 3. `plan-agents.py prove`: the findings of critical and high root causes, one by one.
+   When several agents sorted, it first names a `join` agent for root causes that are
+   there twice. Start that one, merge, and run `prove` again.
    The rest is offered to the user at the end (`prove --rest`, workflow.md §8).
 
 Do not sort, rate or dismiss findings yourself: a finding is never dropped or called
@@ -63,6 +75,7 @@ twentieth of the price. So that is the core:
 | `front<n>-*`, `back<n>-*` | access control, record ownership, injection and lists, across chunks | Sonnet, high |
 | `inspect-<n>` | large projects: the riskiest functions, open questions, combinations of findings | Opus, medium |
 | `group-<n>` | every finding: which root cause is behind it, and how bad is that? | Opus, medium |
+| `join-<n>` | only after several sorting agents: which root causes are the same? | Opus, medium |
 | `prove-<n>` | up to 40 findings: is each one true? | Sonnet, high |
 
 Sonnet did the `sweep` pass twice as a test: it cost as much as Opus and added two
@@ -78,6 +91,13 @@ now. Being hard to do, or only open to an admin, lowers a rating and never remov
 
 **Why prove only the serious ones?** Checking 856 findings disproved 23. It was the most
 expensive step, and it pays where a wrong answer costs most.
+
+**A rating must be earned.** A checker that is asked only "is it true?" gets the mechanism
+right and the rating wrong: it leaves out what the attacker needs first, a limit in the
+settings, or a control in another file. So for every rating of medium or above it lists
+what limits the attack, with file, line and quote, or says where it looked. A script
+checks the quotes and sends back what is missing. This changes ratings only. It never
+removes a finding.
 
 **A reader cannot pass on what it did not notice.** That is why a script, not a
 reader, chooses the risky functions. It looks for signs such as sign-in,

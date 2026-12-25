@@ -2,8 +2,9 @@
 """Turn the joined findings into a report, a fix list and a SARIF file.
 
 Reads .claude-audit/current/phase-07-findings-computed.jsonl and writes
-phase-07-report.md, findings.json and findings.sarif beside it. The lead may
-add report-summary.md: a few plain sentences that open the report.
+phase-07-report.md, phase-07-details.md, findings.json and findings.sarif beside it.
+The report is what a person reads to decide: root causes, open questions, gaps. The
+details hold every single finding and the rest. The lead may report-summary.md: a few plain sentences that open the report.
 
 findings.sarif holds only what is worth tracking: live findings, LOW and above,
 that a second agent confirmed, and serious ones also without that. Raw scanner
@@ -22,6 +23,7 @@ from audit_common import (is_protected, CUR, SERIOUS, RANK, SEVERITIES, git, now
 SCORE = {"CRITICAL": "9.0", "HIGH": "7.0", "MEDIUM": "5.0", "LOW": "3.0", "INFO": "0.0"}
 LEVEL = {"CRITICAL": "error", "HIGH": "error", "MEDIUM": "warning", "LOW": "note", "INFO": "note"}
 TOOL = "security-audit-skill"
+DETAILS, SHOWN = "security-audit-details.md", 12  # findings a root cause shows in the report itself
 METHODS = [("OWASP ASVS", "ASVS-"), ("OWASP Top 10 (web)", "A"), ("OWASP API Top 10", "API"),
            ("OWASP LLM Top 10", "LLM"), ("OWASP Agentic Top 10", "ASI")]
 
@@ -119,6 +121,10 @@ def block(r):
     if asserted and asserted != severity(r):
         x += ["", f"**Rating:** the reviewer proposed {asserted}; the severity gate made it {severity(r)} "
                   f"({', '.join(r.get('escalation_rules') or ['see severity_history'])})."]
+    if r.get("limits"):
+        x += ["", "**What limits it:** " + "; ".join(f"{line(m.get('what'))} ({code(m.get('at'))})" for m in r["limits"])]
+    elif r.get("limits_searched"):
+        x += ["", f"**What limits it:** nothing was found. Looked at: {line(r['limits_searched'])}"]
     if r.get("sibling_sites"):
         x += ["", "**Same flaw elsewhere:** " + "; ".join(
             f"{at({'file': s.get('file'), 'line': s.get('line')})} {line(s.get('note'))}".strip() for s in r["sibling_sites"])]
@@ -175,9 +181,13 @@ def cause_block(i, x, mine):
         out.append(f"**After checking:** {cell(x['rerated'])}\n")
     if x.get("fix"):
         out.append(f"**Fix:** {cell(x['fix'])}\n")
-    for r in mine:
+    if x.get("also"):
+        out.append(f"**Also reported as:** {'; '.join(cell(t) for t in x['also'])}\n")
+    for r in mine[:SHOWN]:
         shield = f" Stopped today by: {cell(r['protected_by'])}." if r.get("protected_by") else ""
-        out.append(f"- {severity(r)}: {cell(r['title'])}, {places(r)}{'' if len(mine) > 30 else shield} (`{r['id']}`)")
+        out.append(f"- {severity(r)}: {cell(r['title'])}, {places(r)}{shield} (`{r['id']}`)")
+    if len(mine) > SHOWN:
+        out.append(f"- and {len(mine) - SHOWN} more, in {DETAILS}")
     return out + [""]
 
 
@@ -245,9 +255,29 @@ def report(b, plan):
             W += ["## The other root causes\n", ("Real, but less urgent. Nothing was left out: look at the third column before you "
                                                   "change or remove a control.\n"), *cause_table(roots[len(first):], len(first) + 1)]
 
-    W += ["## Findings\n", "The single findings, for whoever fixes them. findings.json has the same list.\n"]
+    W += ["## Findings\n", f"{len(live)}: {counts(live)}. Each one with its places and its fix is in [{DETAILS}]({DETAILS}), and for agents in findings.json.\n"
+          if live else "No finding. That covers only what the coverage section says was reviewed.\n"]
+    if questions:
+        W += ["## Open questions\n", "Each is a finding or nothing, depending on one fact the code does not show.\n",
+              "| Would be | Claim | Location | What decides it |", "|---|---|---|---|"]
+        W += [f"| {severity(r)} | {cell(r['title'])} | {at(r)} | {cell(r.get('notes'))} |" for r in sort(questions)]
+        W.append("")
+    skipped = plan.get("skipped_folders") or {}
+    W.append("## Coverage and gaps\n")
+    if gaps:
+        W += ["| Not covered | Why |", "|---|---|"] + [f"| {cell(g['what'])} | {cell(g['why'])} |" for g in gaps] + [""]
+    if skipped:
+        W.append("Skipped because of the folder's name: " + ", ".join(f"{code(f)} ({n} lines)" for f, n in list(skipped.items())[:15])
+                 + (f" and {len(skipped) - 15} more" if len(skipped) > 15 else "") + ". If one of these is deployed, it was not reviewed.\n")
+    scans = (read_json(CUR / "phase-04-scanners/summary.json", {}) or {}).get("scanners") or []
+    if scans:
+        W.append("**Scanners:** " + ", ".join(f"{x['name']} ({x['status']})" for x in scans) + "\n")
+    write_text(CUR / "phase-07-report.md", "\n".join(W).rstrip() + "\n")
+
+    W = ["# Security Audit Details\n", ("Everything behind the report, for whoever fixes it. Start with security-audit-report.md: "
+                                        "it says what to decide first.\n"), "## Findings\n"]
     if not live:
-        W.append("No finding. That covers only what the coverage section says was reviewed.\n")
+        W.append("No finding.\n")
     a, s = [r for r in live if r in b["judgement"]], [r for r in live if r in b["scanner"]]
     if a:
         W += ["### A. Agent judgement\n", "A reviewer read the code.\n", *bands(a)]
@@ -261,11 +291,6 @@ def report(b, plan):
                                                        "Fix these when you are in the file, and before you change that control.\n"),
               "| If the control fails | Flaw | Location | Protected by |", "|---|---|---|---|"]
         W += [f"| {severity(r)} | {cell(r['title'])} | {places(r)} | {cell(r['protected_by'])} |" for r in sort(shielded)]
-        W.append("")
-    if questions:
-        W += ["## Open questions\n", "Each is a finding or nothing, depending on one fact the code does not show.\n",
-              "| Would be | Claim | Location | What decides it |", "|---|---|---|---|"]
-        W += [f"| {severity(r)} | {cell(r['title'])} | {at(r)} | {cell(r.get('notes'))} |" for r in sort(questions)]
         W.append("")
     if old or b["closed"] or b["accepted"]:
         W += ["## Known findings\n", "| Now | Rating | Finding | Location | Evidence |", "|---|---|---|---|---|"]
@@ -289,18 +314,12 @@ def report(b, plan):
         if len(b["leads"]) > 100:
             W.append(f"\n{len(b['leads']) - 100} more are in `.claude-audit/current/phase-07-findings-computed.jsonl`.")
         W.append("")
-    W.append("## Coverage and gaps\n")
-    if gaps:
-        W += ["| Not covered | Why |", "|---|---|"] + [f"| {cell(g['what'])} | {cell(g['why'])} |" for g in gaps] + [""]
     if parts and not diff:
-        W += ["| Area | Lines | Risk | Depth | Findings |", "|---|---|---|---|---|"]
+        W += ["## Areas\n", "| Area | Lines | Risk | Depth | Findings |", "|---|---|---|---|---|"]
         for p in parts:
             risk = p["risk"].get("score") if isinstance(p.get("risk"), dict) else p.get("risk_score", "")
             W.append(f"| {p['id']} | {p.get('loc', '')} | {risk} | {p.get('depth')} | {sum(r['partition'] == p['id'] for r in live)} |")
         W.append("")
-    scans = (read_json(CUR / "phase-04-scanners/summary.json", {}) or {}).get("scanners") or []
-    if scans:
-        W.append("**Scanners:** " + ", ".join(f"{x['name']} ({x['status']})" for x in scans) + "\n")
     if surf and not diff:
         W += ["## Attack Surface Summary\n",
               " · ".join(f"{k} {v}" for k, v in Counter(x.get("category") for x in surf).most_common()) + "\n"]
@@ -326,7 +345,7 @@ def report(b, plan):
         used = Counter((a["model"] or "harness default") + (f" ({a['effort']} effort)" if a.get("effort") else "") for a in agents)
         W += ["## How this audit was run\n", f"{len(agents)} agents: " + ", ".join(f"{v} × {k}" for k, v in used.most_common())
               + ". Models are as planned; the harness does not confirm them.\n"]
-    write_text(CUR / "phase-07-report.md", "\n".join(W).rstrip() + "\n")
+    write_text(CUR / "phase-07-details.md", "\n".join(W).rstrip() + "\n")
     return live
 
 
@@ -337,10 +356,10 @@ def cwes(r):
 
 def fixlist(b, plan):
     keep = ("id", "fingerprint", "title", "description", "confidence", "category", "cwe", "also_cwe", "partition", "file", "line", "run_status",
-            "first_seen_at", "sibling_sites", "protected_by", "suggested_fix", "fix_confidence", "verification_probe", "attacked", "notes", "root_cause")
+            "first_seen_at", "sibling_sites", "protected_by", "suggested_fix", "fix_confidence", "verification_probe", "attacked", "notes", "limits", "found_by", "root_cause")
     rows = [{"severity": severity(r), "decided": r not in b["open_questions"], **{k: r[k] for k in keep if r.get(k) is not None}}
             for r in sort(b["judgement"] + b["scanner"] + b["protected"] + b["open_questions"])]
-    roots = [{**{k: x.get(k) for k in ("id", "title", "today", "without_guardrail", "attack", "fix")}, "checked": checked(mine),
+    roots = [{**{k: x.get(k) for k in ("id", "title", "today", "without_guardrail", "attack", "fix")}, **({"also": x["also"]} if x.get("also") else {}), "checked": checked(mine),
               "findings": [r["id"] for r in mine]}
              for x, mine in causes(b["judgement"] + b["scanner"] + b["protected"] + b["open_questions"])]
     write_json(CUR / "findings.json", {"generated_at": now(), "mode": plan.get("mode"),

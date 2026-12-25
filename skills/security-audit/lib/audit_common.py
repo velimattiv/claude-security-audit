@@ -132,7 +132,7 @@ def git(*args):
     return r.stdout if r.returncode == 0 else None
 
 
-RESULTS = ("security-audit-report.md", "security-audit-baseline.json", "findings.json", "findings.sarif", "findings.cyclonedx.json")
+RESULTS = ("security-audit-report.md", "security-audit-details.md", "security-audit-baseline.json", "findings.json", "findings.sarif", "findings.cyclonedx.json")
 
 
 def own_output(path):
@@ -203,6 +203,37 @@ def output_dir():
     return no_links(os.path.relpath(full, root))
 
 
+def keep_out_of_git():
+    """Have git ignore the audit's working files on this computer only.
+
+    .git/info/exclude is never committed. A line in the project's own .gitignore would be a change to the
+    project, and would turn a pull request with nothing but the report into a code change.
+    """
+    where, inside = git("rev-parse", "--git-path", "info/exclude"), (git("rev-parse", "--show-prefix") or "").strip()
+    if where is None:
+        return []
+    want = [(f"{AUDIT}/", f"{AUDIT}/x")]
+    out = output_dir()
+    if not os.path.isabs(out) and not out.startswith(".."):
+        out = "" if out == "." else out + "/"
+        want += [(f"{out}*.sarif", f"{out}findings.sarif"), (f"{out}findings.json", f"{out}findings.json"), (f"{out}last-diff/", f"{out}last-diff/x")]
+    new = ["/" + re.sub(r"([\\\[\]?! #])", r"\\\1", inside + pattern) for pattern, sample in want
+           if subprocess.run(["git", "check-ignore", "-q", "--no-index", sample], capture_output=True).returncode == 1]
+    if not new:
+        return []
+    path = Path(where.strip())
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        old = path.read_text(encoding="utf-8", errors="surrogateescape") if path.exists() else ""
+        with open(path, "a", encoding="utf-8") as h:
+            h.write(("\n" if old and not old.endswith("\n") else "") + "# security audit: working files, on this computer only\n" + "\n".join(new) + "\n")
+    except OSError as e:
+        print(f"note: cannot write {path} ({e.strerror}); do not commit {', '.join(new)}")
+        return []
+    print(f"git now ignores {', '.join(new)}, on this computer only ({path}). The project's .gitignore is not touched")
+    return new
+
+
 def no_links(path):
     """The real folder behind a path. Stop when a link on the way leads out of the project, or into git's or our own files."""
     at, root = "", os.path.realpath(".")
@@ -251,6 +282,24 @@ class Partitions:
         hits = [p for p, inc, exc in self._rx
                 if any(r.match(path) for r in inc) and not any(r.match(path) for r in exc)]
         return max(hits, key=risk_score) if hits else None
+
+    def named(self, path):
+        """Does a full-depth area name the very folder that is otherwise skipped, such as `mock/**`? `src/**` does not name src/mock."""
+        path = norm_path(path)
+        for p, inc, exc in self._rx:
+            if p.get("depth") == "inventory-only" or any(r.match(path) for r in exc):
+                continue
+            for glob, rx in zip(p.get("paths_included") or [], inc):
+                glob = norm_path(str(glob).strip())
+                fixed = re.split(r"[*?\[]", glob)[0]
+                rest = path[len(fixed[:fixed.rfind("/") + 1]):] if fixed != glob else ""
+                if rx.match(path) and not NOT_SWEPT.search(rest) and "node_modules/" not in path:
+                    return True
+        return False
+
+    def reviewable(self, path):
+        """What the readers get. An area that names a folder wins over the list of folders to skip."""
+        return reviewable(path) or bool(NOT_SWEPT.search(path)) and is_code(path) and self.named(path)
 
     def left_out(self, path):
         """Somebody decided that this file is not part of any area."""
@@ -326,9 +375,24 @@ ALSO_READ = re.compile(r"\.(html?|ejs|hbs|pug|jinja2?|j2|erb|haml|twig|ftlh?|jsp
 RISKY_FILE = re.compile(r"auth|session|permission|polic(y|ies)|guard|middleware|access|security|jwt|token|login|rbac|acl", re.I)
 
 
-def reviewable(path):
+def is_code(path):
     ext = load_sibling("validate-partition-coverage.py")._SOURCE_EXT
-    return not NOT_SWEPT.search(path) and (Path(path).suffix in ext or bool(ALSO_READ.search(path)))
+    return Path(path).suffix in ext or bool(ALSO_READ.search(path))
+
+
+def reviewable(path):
+    return not NOT_SWEPT.search(path) and is_code(path)
+
+
+def skipped_by_name(P):
+    """{folder: lines} of the code nobody reads because of its folder's name. Single test files elsewhere are not listed."""
+    out = {}
+    for f in repo_files():
+        m = NOT_SWEPT.search(f)
+        if m and m[2] and is_code(f) and not P.named(f) and not P.left_out(f):
+            folder = f[:m.end(2) + 1]
+            out[folder] = out.get(folder, 0) + count_lines(f)
+    return dict(sorted(out.items(), key=lambda x: -x[1]))
 
 
 def is_risky_file(path):

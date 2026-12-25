@@ -17,14 +17,15 @@ the workflow preflight (`workflow.md §3.5`) and persisted so `mode: update` and
    - `.claude-audit/config.json` — persisted run config (incl. `output_dir`).
 
 2. **Deliverables (user-facing)** — `<output_dir>/` (default
-   `docs/security-audit-output/`, tracked — see the ⚠ under "Consumer
-   `.gitignore` recipe" for what "tracked" obliges). Written as the **final**
+   `docs/security-audit-output/`, tracked — see the ⚠ under "What git
+   ignores" for what "tracked" obliges). Written as the **final**
    step of
    Phase 7 (report, fix list, sarif) and Phase 8 (pruned baseline), AFTER the
    blackboard copies already exist. This preserves the blackboard-first
    invariant: the blackboard is written first and is authoritative; the
    deliverables are copies for human/CI consumption.
    - `<output_dir>/security-audit-report.md`
+   - `<output_dir>/security-audit-details.md`
    - `<output_dir>/findings.sarif`
    - `<output_dir>/findings.json`
    - `<output_dir>/security-audit-baseline.json` (pruned; checked in)
@@ -62,23 +63,23 @@ Because the default dir is tracked, an update on a fresh clone works with no arg
 fresh clone** — a CI update that uses a NON-default output dir MUST pass
 `output:` so the baseline is found.
 
-## Consumer `.gitignore` recipe (applied, not suggested — v2.6.1)
+## What git ignores
 
-Track the human deliverables; ignore the bulky machine artifacts:
+`keep_out_of_git()` in `lib/audit_common.py` adds these to `.git/info/exclude`, which is
+local and never committed, unless the project already ignores them:
 
 ```gitignore
-# keep tracked: docs/security-audit-output/security-audit-report.md
-# keep tracked: docs/security-audit-output/security-audit-baseline.json
-docs/security-audit-output/*.sarif
-docs/security-audit-output/findings.json
-docs/security-audit-output/last-diff/
+/.claude-audit/
+/docs/security-audit-output/*.sarif
+/docs/security-audit-output/findings.json
+/docs/security-audit-output/last-diff/
 ```
 
-Through v2.6.0 this block was advice, and nothing applied it. `workflow.md
-§3.5b` now writes it into the consumer's `.gitignore` when `<output_dir>` is
-inside a git work tree and not already ignored, and reports the change.
+The report, the details and `security-audit-baseline.json` stay visible to git. Up to
+3.0.0 the audit wrote such lines into the project's own `.gitignore`. That was a change to
+the project, and turned a pull request with only a report into a code change.
 
-⚠ **This recipe is not the credential control and never was.** It ignores a few
+⚠ **This is not the credential control and never was.** It ignores a few
 files; it does nothing for `security-audit-report.md`, which stays tracked
 by design and is written from analyst prose. Credentials are kept out of every
 deliverable by `steps/phase-04-scanners.md §4.4b` (structural strip at scanner

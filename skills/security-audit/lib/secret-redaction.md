@@ -116,10 +116,10 @@ that flag becomes the hole.
 
 **A firing gate means Layer 1 did not hold.** Treat it as a bug report.
 
-## Layer 3 — gitignore hygiene
+## Layer 3 — git ignores the machine files
 
-`workflow.md §3.5b` applies the ignore recipe for `<output_dir>` when `<output_dir>` is inside a git work tree and not already
-ignored.
+The scripts add the machine files in `<output_dir>` to `.git/info/exclude` (`workflow.md §3.5b`), unless the project ignores
+them already.
 
 Defence in depth only. It covers the machine files and does nothing for
 `security-audit-report.md`, which stays tracked by design so `mode: update` works

@@ -10,9 +10,11 @@
 - `.claude-audit/current/phase-02.done`
 
 ⛔ **You write `phase-02-surface.json` only.** Do not inventory 2.11 and 2.12 yourself:
-`lib/inventory.py split` extracts the candidates, the plan's `inventory` agents judge
-them by the rules in those sections, and `lib/inventory.py join` writes the other
-files and `phase-02.done`. Go on to Phase 3 once the surface file exists, and run the
+`lib/inventory.py split` extracts the candidates, the plan's `inventory` agent judges
+the data exits by the rules in 2.11, and `lib/inventory.py join` writes the other
+files and `phase-02.done`. The list queries (2.12) go to the reviewers of
+`collection_scope` as a list. Agents that judge every one of them are started only with
+`split --judge-lists`: they file no findings, and cost up to a dozen agents. Go on to Phase 3 once the surface file exists, and run the
 Verify block at the bottom after `join`.
 
 📖 Phase 5's auth + IDOR categories and Phase 6's API Top 10 mapping both read `phase-02-surface.json`. A skipped surface row is a missed auth check.

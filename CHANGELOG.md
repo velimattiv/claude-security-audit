@@ -5,6 +5,46 @@ and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [3.0.1] — 2026-12-25
+
+What the first full audit of a large application taught. Only what helps every project
+went in.
+
+### Added
+
+- **Ratings must be earned.** For every rating of medium or above, the checking agent
+  lists what limits the attack, with file, line and quote, or says where it looked. A
+  script checks that and sends back what is missing. It changes ratings, and never removes a finding.
+- **Root causes that appear twice are joined** before they are proved, when more than 400
+  findings had to be sorted by several agents. The worst rating stays, and every finding.
+- `github-settings.py` reads the branch rules, environments and workflow permissions that
+  GitHub enforces, read-only and with your own `gh` sign-in, for every agent's brief.
+- `security-audit-details.md`. The report itself is now short: what to decide, open
+  questions and gaps. The single findings moved to the details.
+- The merge records which agents found each finding (`found_by`).
+
+### Changed
+
+- **The project's `.gitignore` is not touched any more.** The working files are kept out
+  of git through `.git/info/exclude`. Lines that earlier versions added can stay.
+- An accepted risk is filed all the same, with a note on what it was accepted for: a
+  sandbox with invented data says nothing about production.
+- The cost estimate includes the leading session, and prices readers higher.
+- Agents that judge every list query start only with `inventory.py split --judge-lists`.
+  Everyone else's reviewers get the list of queries instead.
+
+### Fixed
+
+- **Folders such as `fixtures/` or `build/` were skipped even when an area named them.**
+  A full-depth area that names the folder now wins, and the plan and the report
+  list every folder nobody read.
+- **The search for list queries missed most of them.** It opened files that look like route
+  handlers only, knew raw SQL only in capitals and with short column lists, and in Python
+  only a variable called `session`. Now it reads all server code. When it still seems to
+  miss how a project reads its data, the report says so.
+- Leads from mechanical checks carried a severity in their raw file, several for one place.
+- Agents added by hand were not told to leave other agents' findings unread.
+
 ## [3.0.0] — 2026-12-25
 
 Root causes first, and cheap enough to run often. Tested on small benchmark applications
