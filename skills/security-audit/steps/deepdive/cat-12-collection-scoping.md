@@ -94,10 +94,10 @@ this category exists to fix — a collection endpoint has no id param, which is
 what made it invisible. A surface with *zero* params is a first-class candidate
 here.
 
-Enumerate exhaustively; do not sample. Every candidate becomes either a
-`collections[]` row or a `dismissed[]` row with a reason in
-`phase-02-collections.json` (§2.12) — the fail-closed coverage gate re-derives
-the candidate set from source and fails the run on any silent omission.
+Enumerate exhaustively; do not sample. `.claude-audit/current/list-queries.json`, when it
+exists, holds the queries a script found, by file and area: look at every one in your
+areas, and for others it missed. Name in your reply any you did not get to. Do not write
+`phase-02-collections.json`: that file belongs to the inventory step.
 
 ## Detection patterns
 
@@ -260,7 +260,4 @@ severity.
 
 Write JSONL to `phase-05-collection_scope-<partition_id>.jsonl`, marker
 `phase-05-collection_scope-<partition_id>.done`. Include `surface_id` on every
-finding so Phase 7 can cross-link, and populate the
-`phase-02-collections.json` row for each candidate you inspected — the Phase 6
-§6.20 reconciliation reads that inventory and will fail the run on any candidate
-you neither inventoried nor dismissed.
+finding so Phase 7 can cross-link.

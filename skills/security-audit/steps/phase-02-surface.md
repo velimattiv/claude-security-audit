@@ -6,7 +6,7 @@
 - `.claude-audit/current/phase-02-surface.json` (one row per attack-surface item: route, handler file+line, method, auth status, trust zone)
 - `.claude-audit/current/phase-02-sinks.json` (egress-sink inventory — §2.11; ALWAYS written, empty `sinks: []` if none)
 - `.claude-audit/current/phase-02-credentials.json` (credential mint/consume ledger — §2.11; ALWAYS written, empty `credentials: []` if none)
-- `.claude-audit/current/phase-02-collections.json` (collection row-scoping inventory — §2.12; ALWAYS written, empty `collections: []` if none)
+- `.claude-audit/current/phase-02-collections.json` (collection row-scoping inventory — §2.12; ALWAYS written, empty `collections: []` if none, or if nobody was asked to judge the queries)
 - `.claude-audit/current/phase-02.done`
 
 ⛔ **You write `phase-02-surface.json` only.** Do not inventory 2.11 and 2.12 yourself:
@@ -242,7 +242,8 @@ Write the consolidated surface document to
 ```
 
 Then run §2.11 to write `phase-02-sinks.json` and `phase-02-credentials.json`,
-and §2.12 to write `phase-02-collections.json`. Apply §2.13 (evidence-based
+and, only after `split --judge-lists`, §2.12 to write `phase-02-collections.json`
+(`inventory.py join` writes an empty one otherwise). Agents and scripts do this, not you. Apply §2.13 (evidence-based
 partition promotion) before writing the marker. Write `phase-02.done` only after
 all four artifacts exist.
 

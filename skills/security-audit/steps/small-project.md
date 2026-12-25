@@ -34,6 +34,7 @@ from the root of the audited repository.
    done, start the agent it names, wait, and join again. This is the step where
    findings become root causes. Nothing is dropped here.
 6. **Prove:** `python3 "$SKILL_DIR/lib/plan-agents.py" prove`, start the agents it
-   names at once, wait, and join again. It takes the serious root causes only.
+   names at once, wait, and join again. It takes the serious root causes only. When it
+   names a `join` agent first, start that one, join, and run `prove` again.
 7. **Finish:** `python3 "$SKILL_DIR/lib/finish-audit.py"`. Read only the top of the
    report, down to the table under "Start here", and end as workflow.md §8 says.

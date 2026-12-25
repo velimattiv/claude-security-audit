@@ -12,8 +12,8 @@ went in.
 
 ### Added
 
-- **Ratings must be earned.** For every rating of medium or above, the checking agent
-  lists what limits the attack, with file, line and quote, or says where it looked. A
+- **Ratings must be earned.** For every rating of medium or above that it confirms, the
+  checking agent lists what limits the attack, with file, line and quote, or says where it looked. A
   script checks that and sends back what is missing. It changes ratings, and never removes a finding.
 - **Root causes that appear twice are joined** before they are proved, when more than 400
   findings had to be sorted by several agents. The worst rating stays, and every finding.

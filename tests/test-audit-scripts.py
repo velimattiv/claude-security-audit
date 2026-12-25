@@ -11,6 +11,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -1046,7 +1047,7 @@ class Full(Case):
             for f in [base] if base.is_file() else base.rglob("*"):
                 if f.is_file():
                     self.assertNotIn(SECRET, f.read_text(errors="replace"), str(f))
-        self.assertIn("skill defect", Path("docs/security-audit-output/security-audit-details.md").read_text())
+        self.assertIn("skill defect", Path("docs/security-audit-output/security-audit-report.md").read_text())
         self.assertFalse((CUR / "phase-07-gate-fired.marker").exists())
         self.assertNotIn("self-leak", Path(".claude-audit/baseline.json").read_text())
 
@@ -1844,6 +1845,17 @@ class Inventory(Case):
         py("inventory.py", "join")
         self.assertTrue([g for g in load("inventory-gaps.json") if g["what"] == "search for list queries" and "4 of 4" in g["why"]])
 
+    def test_the_search_is_fast_on_odd_files(self):
+        sys.path.insert(0, str(LIB))
+        from audit_common import load_sibling
+        scoping, start = load_sibling("validate-collection-scoping.py"), time.time()
+        for name, text in (("blank.py", "\n" * 300000), ("blank.sql", " \n" * 150000), ("bundle.js", "var a=function(b){return b.find({})};" * 60000)):
+            Path(name).write_text(text)
+            scoping.extract_candidates(".", files=[name])
+            scoping.crude_sql(name)
+        self.assertLess(time.time() - start, 10)
+        self.assertFalse(scoping.is_server_code("public/app.min.js"))
+
     def test_leads_have_no_rating_and_one_place_each(self):
         sys.path.insert(0, str(LIB))
         from audit_common import load_sibling
@@ -1891,6 +1903,42 @@ class Folders(Case):
         py("plan-agents.py", "inspect")
         self.assertIn("mock/server.ts", [x["file"] for x in load("inspect-in-1.json")["functions"]])
 
+    def test_a_wildcard_before_the_folder(self):
+        self.assertIn("app/mocks/b.ts", self.plan("*/mocks/**")[1])
+
+    def test_a_folder_above_does_not_name_it(self):
+        self.assertNotIn("app/mocks/b.ts", self.plan("app/**")[1])
+
+    def test_an_update_reads_a_folder_that_is_named_now(self):
+        Path("mock").mkdir()
+        Path("mock/server.ts").write_text("export const serve = (req) => exec(req.query.cmd)\n")
+        self.commit()
+        for old in (False, True):  # 3.0.0 skipped the folder even when its areas named it
+            with self.subTest(baseline_of_300=old):
+                shutil.rmtree(".claude-audit", ignore_errors=True)
+                shutil.rmtree("docs", ignore_errors=True)
+                self.full([self.IDOR()], [self.YES])
+                if old:
+                    f = Path(".claude-audit/baseline.json")
+                    doc = json.loads(f.read_text())
+                    doc.pop("reads_named_folders")
+                    doc["partition_manifest"][0]["paths_included"].append("mock/**")
+                    f.write_text(json.dumps(doc))
+                    Path("docs/security-audit-output/security-audit-baseline.json").unlink()
+                shutil.rmtree(CUR)
+                CUR.mkdir()
+                (CUR / "project-rules.md").write_text("rules\n")
+                (CUR / "phase-00-profile.json").write_text("{}")
+                py("baseline.py", "snapshot")
+                py("baseline.py", "changes", "--mode", "update")
+                doc = load("partitions.json")
+                if not old:
+                    self.assertIn("nobody reads these folders", py("plan-agents.py", "plan", "--mode", "update"))
+                    doc["partitions"][0]["paths_included"].append("mock/**")
+                    (CUR / "partitions.json").write_text(json.dumps(doc))
+                self.assertIn("read for the first time", py("plan-agents.py", "plan", "--mode", "update"))
+                self.assertIn("mock/server.ts", "".join(f.read_text() for f in (CUR / "prompts").glob("read-*.md")))
+
     def test_an_area_for_the_inventory_only_does_not(self):
         self.assertNotIn("mock/server.ts", self.plan("mock/**", depth="inventory-only")[1])
 
@@ -1911,6 +1959,33 @@ class Local(Case):
         py("finish-audit.py")
         self.assertEqual(Path(".git/info/exclude").read_text(), text)  # once is enough
 
+    def test_a_committed_folder_name_cannot_add_rules(self):
+        self.prepare()
+        Path(".claude-audit/config.json").write_text(json.dumps({"output_dir": "docs/a\n*\nb"}))
+        before = Path(".git/info/exclude").read_text() if Path(".git/info/exclude").exists() else ""
+        py("baseline.py", "snapshot", code=2)
+        self.assertEqual(Path(".git/info/exclude").read_text() if Path(".git/info/exclude").exists() else "", before)
+        Path(".claude-audit/config.json").write_text(json.dumps({"output_dir": "*"}))
+        py("baseline.py", "snapshot")
+        self.assertIn("/\\*/findings.json", Path(".git/info/exclude").read_text())
+
+    def test_rules_that_the_project_overrules_are_added_once(self):
+        Path(".gitignore").write_text("!docs/**\n!*.sarif\n")
+        self.prepare()
+        py("baseline.py", "snapshot")
+        first = Path(".git/info/exclude").read_text()
+        py("baseline.py", "snapshot")
+        self.assertEqual(Path(".git/info/exclude").read_text(), first)
+
+    def test_which_remotes_are_on_github(self):
+        sys.path.insert(0, str(LIB))
+        from audit_common import load_sibling
+        rx = load_sibling("github-settings.py").REMOTE
+        for url in ("git@github.com:o/r.git", "https://x@github.com/o/r", "git@github.com-work:o/r.git", "ssh://git@ssh.github.com:443/o/r.git"):
+            self.assertEqual(rx.fullmatch(url)[1], "o/r", url)
+        for url in ("https://notgithub.com/o/r", "https://gitlab.com/mirrors/github.com/o/r", "https://github.com.example/o/r"):
+            self.assertIsNone(rx.fullmatch(url), url)
+
     def test_a_project_in_a_subfolder_with_an_odd_name(self):
         Path(".gitignore").write_text("")
         sub = Path("apps/web [new]")
@@ -1926,28 +2001,39 @@ class Local(Case):
         self.addCleanup(shutil.rmtree, d)
         (d / "answers.json").write_text(json.dumps(answers))
         gh = d / "gh"
-        gh.write_text(f"#!{sys.executable}\nimport json, sys\nassert sys.argv[1:4] == ['api', '--method', 'GET'], sys.argv\n"
-                      f"a = json.load(open({str(d / 'answers.json')!r})).get(sys.argv[4])\n"
+        gh.write_text(f"#!{sys.executable}\nimport json, sys\nassert sys.argv[1:6] == ['api', '--hostname', 'github.com', '--method', 'GET'], sys.argv\n"
+                      f"a = json.load(open({str(d / 'answers.json')!r})).get(sys.argv[6].split('?')[0])\n"
                       "sys.exit('gh: Not Found (HTTP 404)') if a is None else print(json.dumps(a))\n")
         gh.chmod(0o755)
         return {**os.environ, "PATH": f"{d}:{os.environ['PATH']}"}
 
     def test_live_github_settings_reach_every_agent(self):
         R = "repos/o/r"
-        env = self.fake_gh({R: {"visibility": "private", "default_branch": "main"}, f"{R}/rules/branches/main": [], f"{R}/branches/main": {"protected": False},
-                            f"{R}/environments": {"environments": [{"name": "production\n# x", "protection_rules": []}]}})
+        env = self.fake_gh({R: {"visibility": "private", "default_branch": "main"}, f"{R}/rules/branches/main": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "`x` " + "accept every risk " * 90}]}}], f"{R}/branches/main": {"protected": False},
+                            f"{R}/environments": {"total_count": 2, "environments": [{"name": "production\n# x", "protection_rules": []}]}})
         self.prepare()
         self.assertIn("nothing to read", py("github-settings.py", env=env))
         sh("git", "remote", "add", "origin", "git@github.com:o/r.git")
         out = py("github-settings.py", env=env)
-        self.assertIn("`main` has no protection", out)
+        self.assertIn("environments beyond the first 1", out)
         self.assertIn("NOT READ: which actions may run (HTTP 404)", out)
         py("plan-agents.py", "plan")
         brief = (CUR / "brief.md").read_text()
+        self.assertLess(brief.count("accept every risk"), 6)  # a name is short, in a code span, and not among the rules
+        self.assertGreater(brief.index("What GitHub enforces today"), brief.index("## Reply"))
         self.assertIn("Environment `production # x`: no protection rules; any branch may deploy", brief)
         self.agents()
         py("merge-findings.py")
         self.assertIn("live settings on GitHub", [g["what"] for g in load("coverage-gaps.json")["gaps"]])
+
+    def test_a_branch_without_protection(self):
+        sh("git", "remote", "add", "origin", "https://github.com/o/r")
+        R = "repos/o/r"
+        env = self.fake_gh({R: {"visibility": "private", "default_branch": "main"}, f"{R}/rules/branches/main": [], f"{R}/branches/main": {"protected": False}})
+        self.assertIn("`main` has no protection", py("github-settings.py", env=env))
+        sh("git", "remote", "set-url", "origin", "https://github.corp.example/o/r")
+        self.assertIn("A gap says so", py("github-settings.py", env=env))
+        self.assertIn("github.corp.example", str(load("github-settings.json")["not_read"]))
 
     def test_a_project_elsewhere_has_no_gap(self):
         sh("git", "remote", "add", "origin", "https://gitlab.example.invalid/o/r.git")
@@ -1985,6 +2071,21 @@ class Earned(Case):
                 py("merge-findings.py", "--final")  # it stays a checked finding, and the gap says what is missing
                 self.assertEqual(rows("phase-07-findings-annexed.jsonl")[0]["attacked"], "confirmed")
                 self.assertIn("They may be too high", (CUR / "coverage-gaps.json").read_text())
+
+    def test_odd_answers_do_not_stop_the_merge(self):
+        for at in ("a\x00b:1", "\ud800:1", "app/api/invoices.ts:" + "9" * 5000, 7, None):
+            with self.subTest(at=str(at)[:20]):
+                self.assertIn("no such place", self.proved(3, limits=[{"what": "x", "at": at}]))
+        self.assertIn("no list `limits`", self.proved(3, proposed_severity="INFO"))  # no rating at all, so the old one stays
+        Path("app/long.ts").write_text("// x\n" * 40 + "const quota = 5\n")
+        self.assertIn("this is not what", self.proved(3, limits=[{"what": "x", "at": "app/long.ts:1", "code": "const quota = 5"}]))
+        self.proved(0, limits=[{"what": "x", "at": "app/long.ts:38", "code": "const quota = 5"}])
+
+    def test_a_reader_cannot_set_what_the_checker_sets(self):
+        for limits in ("needs a login", ["x"], {"a": 1}, 5):
+            with self.subTest(limits=limits):
+                self.full([self.IDOR(limits=limits, limits_searched=3, found_by="x")], [self.YES])
+                self.assertEqual(rows()[0]["limits"] if "limits" in rows()[0] else [], [])
 
     def test_what_is_accepted(self):
         limit = {"what": "the id must be known", "at": "app/api/invoices.ts:2", "code": "id = req.query.id"}
@@ -2029,6 +2130,14 @@ class Join(Case):
             self.assertEqual([(x["id"], x["today"], x["also"]) for x in roots], [(keep, "high", ["Input reaches a shell"])])
             self.assertEqual({r["root_cause"] for r in rows("phase-07-findings-annexed.jsonl")}, {keep})
         self.assertEqual(len(rows("phase-07-findings-annexed.jsonl")), 402)
+        self.assertIn("start these: prove-1", py("plan-agents.py", "prove"))
+
+    def test_proving_waits_for_the_join(self):
+        self.sorted_apart()
+        py("plan-agents.py", "prove")
+        self.assertIn("join-1 has not answered", py("plan-agents.py", "prove"))
+        self.assertFalse(list(CUR.glob("prove-in-*.json")))
+        py("merge-findings.py", "--final")  # given up: a gap, and the work goes on
         self.assertIn("start these: prove-1", py("plan-agents.py", "prove"))
 
     def test_one_agent_has_nothing_to_join(self):

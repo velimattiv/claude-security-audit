@@ -110,7 +110,7 @@ join different kinds of flaw in different places, and keeps the other CWEs in
 `also_cwe` when they meet at one place.
 
 **Unsafe code behind a control** (`protected_by`) is never dropped. It has its own
-section in the report, stays in the baseline, is not uploaded, and is checked
+section in the details, stays in the baseline, is not uploaded, and is checked
 again when the control's file changes. The lead does not move a finding there: a
 reviewer or the proving agent does.
 

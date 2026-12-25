@@ -532,6 +532,8 @@ def write():
     created = now()
     doc = {
         "schema_version": 2, "audit_id": prof.get("audit_id") or old.get("audit_id") or created, "skill_version": version(),
+        "reads_named_folders": True,  # 3.0.0 skipped mock/ and the like even when an area named them
+       
         "git_head": snap.get("git_head") or "", "git_branch": (git("rev-parse", "--abbrev-ref", "HEAD") or "").strip(),
         "created_at": created, "mode": plan["mode"], "run": snap.get("run"), "decisions": log, "due": gaps.get("due") or {},
         "last_full_audit": created if plan["mode"] == "full" and not missed else old.get("last_full_audit") or old.get("created_at") or created,

@@ -97,7 +97,7 @@ class Merge:
     @staticmethod
     def unproven(v, had):
         """What is missing before a rating of medium or worse counts as earned, or None. Without a new rating the old one stays: `had`."""
-        rating = v["proposed_severity"] if v["proposed_severity"] in RANK else had.get(v["id"])
+        rating = v["proposed_severity"] if v["proposed_severity"].lower() in SCALE else had.get(v["id"])
         if v["id"].startswith("RC-") or v["attacked"] not in ("confirmed", "partial") or RANK.get(rating, 0) < RANK["MEDIUM"]:
             return None
         limits = v.get("limits")
@@ -107,12 +107,13 @@ class Merge:
             return "`limits` is empty and `searched` does not say where it looked"
         for x in limits:
             file, _, line = str(x.get("at") or "").strip().rpartition(":")
-            line = re.match(r"\d+", line)
+            line = re.match(r"\d{1,9}(?!\d)", line)
             lines = file_lines(file) if file and not Path(file).is_absolute() and ".." not in Path(file).parts else []
             if not line or not 0 < int(line[0]) <= len(lines):
                 return f"no such place: {str(x.get('at'))[:80]!r}"
             quote = re.sub(r"\s+", "", str(x.get("code") or ""))
-            if quote and quote not in re.sub(r"\s+", "", "".join(lines)):
+            n, more = int(line[0]), str(x.get("code") or "").count("\n")
+            if quote and quote not in re.sub(r"\s+", "", "".join(lines[max(0, n - 6 - more):n + 5 + more])):  # a few lines off is fine
                 return f"this is not what {str(x['at'])[:80]} says: {' '.join(str(x['code']).split())[:80]!r}"
         return None
 
@@ -305,6 +306,8 @@ class Merge:
         good = []
         for r in rows:
             r["severity"] = str(r.get("severity", "")).upper()
+            for k in ("limits", "limits_searched"):  # not for a reviewer to say
+                r.pop(k, None)
             lost = [k for k in NEEDED if not r.get(k) or k not in ("line", "severity") and not isinstance(r[k], str)]
             for k in ("sibling_sites", "owasp_ids", "sources", "aliases", "also_cwe"):
                 if k in r:
@@ -683,6 +686,7 @@ class Merge:
                     placed.add(id(r))
                     r["root_cause"] = rid
 
+        sorted_as = {id(r): (r["root_cause"], roots[r["root_cause"]]["today"]) for r in rows if r.get("root_cause") in roots}
         self.join_roots(roots, weighed, rows, worse)
         # who checked its findings may correct the rating, with a reason. A big cause can have several checkers: the worst answer counts,
         # and so does every finding that none of them saw
@@ -721,7 +725,9 @@ class Merge:
             told = answers.get(x["id"]) or []
             if told:
                 got, why = min(told, key=lambda t: SCALE.index(t[0]))
-                got = worse(got, worst([r for r in todo if id(r) not in handed]))  # what nobody showed the checker still counts
+                unseen = [r for r in todo if id(r) not in handed]  # what nobody showed the checker still counts
+                came = [sorted_as[id(r)] for r in unseen if id(r) in sorted_as and not r.get("protected_by")]
+                got = worse(got, worst(unseen), *(today for rid, today in came if rid in self.joined))  # and so does the rating it was joined with
                 if got != x["today"]:
                     x["today"], x["rerated"] = got, why
             elif gone or refuted or todo and x["id"] in weighed and len(own) == len(todo):

@@ -27,7 +27,7 @@ It is MIT licensed, runs locally, and uploads nothing unless you ask.
 
 > **How good is it?** On five small benchmark applications a development version found 8%
 > more labelled flaws than the same model with a plain prompt, at seven times the cost and
-> with a much longer list. This version, on one more application, found 32 of 33 flaws where
+> with a much longer list. v3.0.0, on one more application, found 32 of 33 flaws where
 > the plain prompt found 28, for $4.74 against $0.61. [docs/BENCHMARKS.md](docs/BENCHMARKS.md) has the numbers, good and bad. For one
 > small application, once, a plain prompt may be all you need.
 
@@ -36,8 +36,8 @@ instructions are tested, the quality of its audits is not.
 
 ## Version
 
-- **v3.0.1** (current) — **What a first large audit taught.** Ratings must be backed by
-  what limits the attack, folders are no longer skipped when an area names them, the
+- **v3.0.1** (current) — **What a first large audit taught.** Checked ratings must be backed
+  by what limits the attack, folders are no longer skipped when an area names them, the
   report is short with the details in a second file, and the project's `.gitignore` is left
   alone. See the [CHANGELOG](CHANGELOG.md#301--2026-12-25).
 - **v3.0.0** — **Root causes first, and cheap enough to run often.** New

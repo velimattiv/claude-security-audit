@@ -34,7 +34,7 @@ A `/security-audit` run is **only valid** when it produces, on disk, all of:
 - `.claude-audit/current/phase-NN.done` markers for every completed phase
 - `.claude-audit/current/findings.sarif` (SARIF 2.1.0)
 - `.claude-audit/current/findings.json` (the fix list)
-- `<output_dir>/security-audit-report.md` (default `docs/security-audit-output/`; the human report — but NEVER as the only output). See [lib/output-routing.md](lib/output-routing.md).
+- `<output_dir>/security-audit-report.md` and `security-audit-details.md` beside it (default `docs/security-audit-output/`; for people — but NEVER as the only output). See [lib/output-routing.md](lib/output-routing.md).
 
 **Producing only the human report is INVALID.** You will be tempted to
 short-circuit when you see Juice Shop / a small repo / a tight time
@@ -317,7 +317,7 @@ This is not what keeps credentials out of them. `§4.4b` strips them at ingest, 
 `lib/verify-deliverable.py` checks every file before it is written.
 
 If the repository is public, say that the report will be public once it is committed,
-and offer an output directory outside it.
+and offer an output directory outside it (`lib/output-routing.md`).
 
 ## 4. Modes
 
@@ -360,13 +360,15 @@ Only when a baseline exists; otherwise say so and offer a full audit.
 
 1. Preflight and snapshot. `prepare.py --update` puts the profile and the routes of the
    last audit back where it finds them, and says which it does not. Correct them where
-   the project changed. `partitions.json` comes from the baseline; do not write it.
+   the project changed. `partitions.json` comes from the baseline. Do not write it anew;
+   add an area or a path only when a script asks for one.
 2. `baseline.py changes --mode update`. Exit 1 means it wants something first:
    new files that belong to no area (add them to `partitions.json`, run again),
    or a full audit. Tell the user why before starting a full audit instead.
 3. Correct the rows of `phase-02-surface.json` for changed route files, and keep the others. Run the scanners.
 4. `project-rules.md` and `github-settings.py`, then `plan-agents.py plan --mode update`, and go on as in
-   full from step 6. No agents planned is a valid result: go to step 8.
+   full from step 6. When it names a skipped folder that is deployed, add the folder to
+   `paths_included` and plan again: its files are then read for the first time. No agents planned is a valid result: go to step 8.
 
 ### diff and fix-check
 
@@ -382,7 +384,7 @@ Only when a baseline exists; otherwise say so and offer a full audit.
 
 ### scope and categories
 
-Phases 0 and 1 run as usual. Pass `--scope` or `--categories` to
+Phases 0 to 2 and `github-settings.py` run as usual. Pass `--scope` or `--categories` to
 `plan-agents.py plan`. A scoped audit writes no baseline.
 
 ### report

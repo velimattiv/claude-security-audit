@@ -410,7 +410,9 @@ what turns "the inventory says weak" into "here is the request that proves it".
 
 ## 6.20 — Collection-Scoping Reconciliation (v2.5)
 
-**Always runs.** §6.19 asks whether every path that emits a resource's *bytes* is
+**Only after `inventory.py split --judge-lists`, and `inventory.py join` runs it then.**
+Without that switch nobody judged the queries one by one, and the reviewers of
+`collection_scope` got them as a list instead. §6.19 asks whether every path that emits a resource's *bytes* is
 gated. This asks a different question that §6.19 structurally cannot: **does the
 query bind rows to the caller?** The handler that motivated this returns JSON, so
 it never entered the sink inventory at all; and its gate *is* consumed — just at

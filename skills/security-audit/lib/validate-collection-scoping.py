@@ -78,6 +78,7 @@ Exit codes:
   2  argparse / I/O / shape error
 """
 import argparse
+import bisect
 import importlib.util
 import json
 import re
@@ -234,7 +235,7 @@ _ANCHORS = [
     # above), imports, HTML and prose in comments.
     ("raw_sql_list", r"(?:[`\"']|\(|\bas\s*\(|\bunion(?:\s+all)?|\))\s*select\s(?!\s*the\b)[^;`]{0,2000}?\bfrom\s+[\w\"'`$({\[]",
      re.I, None),
-    ("raw_sql_list", r"^\s*select\s[^;]{0,2000}?\bfrom\s", re.I | re.M, {".sql"}),
+    ("raw_sql_list", r"^[ \t]*select\s[^;]{0,2000}?\bfrom\s", re.I | re.M, {".sql"}),
     # GraphQL list fields — schema files only. In TS, `: [Foo]` is a tuple type,
     # not a list field, so restricting by extension is what keeps this precise.
     ("graphql_list", r":\s*\[\s*\w+!?\s*\]!?", 0, {".graphql", ".gql"}),
@@ -269,7 +270,7 @@ def _is_skipped(rel: str) -> bool:
 
 
 def is_server_code(rel: str) -> bool:
-    return Path(rel).suffix in _SOURCE_EXT and not _is_skipped(rel) and not _TEST_PATH_RE.search(rel)
+    return Path(rel).suffix in _SOURCE_EXT and not _is_skipped(rel) and not _TEST_PATH_RE.search(rel) and ".min." not in rel
 
 
 def handler_files(root: Path, surface_doc):
@@ -300,7 +301,7 @@ _CRUDE_SQL_RE = re.compile(r"\bselect\s[^;]{1,2000}?\bfrom\s+[\w\"'`$({\[]", re.
 def crude_sql(path) -> bool:
     """Does this file look as if it held an SQL query, judged as loosely as possible?"""
     text = Path(path).read_text(encoding="utf-8", errors="replace")
-    return bool(_CRUDE_SQL_RE.search(re.sub(r"(?m)^\s*(?://|#|\*|/\*|import\b|--).*$", "", text)))
+    return bool(_CRUDE_SQL_RE.search(re.sub(r"(?m)^[ \t]*(?://|#|\*|/\*|import\b|--).*$", "", text)))
 
 
 def extract_candidates(root, surface_doc=None, files=None):
@@ -317,11 +318,12 @@ def extract_candidates(root, surface_doc=None, files=None):
         except OSError:
             continue
         lines = text.splitlines()
+        breaks = [m.start() for m in re.finditer("\n", text)]
         for kind, rx, exts in _ANCHORS_RE:
             if exts is not None and path.suffix not in exts:
                 continue
             for m in rx.finditer(text):
-                line = text.count("\n", 0, m.end() if kind == "orm_list" and m[0].startswith(")") else m.start()) + 1
+                line = bisect.bisect_left(breaks, m.end() if kind == "orm_list" and m[0].startswith(")") else m.start()) + 1
                 key = (rel, line)
                 if key in seen:
                     continue

@@ -151,7 +151,8 @@ def join():
             if not judged:  # nobody was asked to judge them one by one, so there is nothing to reconcile
                 (CUR / out).write_text("")
                 continue
-            first = [*first, "list-candidates.json"]  # what was split, not a second search
+            if (CUR / "list-candidates.json").exists():  # what was split, not a second search
+                first = [*first, "list-candidates.json"]
         where = ["--source-root", "."]
         cmd = [sys.executable, str(LIB / script), *[str(CUR / f) for f in first], str(CUR / "phase-02-surface.json"),
                str(CUR / "phase-00-profile.json"), *where, "--partition", "global", "--out", str(CUR / out)]

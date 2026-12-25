@@ -45,7 +45,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from audit_common import (VERDICTS, AUDIT, CUR, SERIOUS, SKILL, SMALL_LOC, Partitions, config, count_lines, die, norm_path, skipped_by_name,  # noqa: E402
+from audit_common import (load_sibling, reviewable, plain, VERDICTS, AUDIT, CUR, SERIOUS, SKILL, SMALL_LOC, Partitions, config, count_lines, die, norm_path, skipped_by_name,  # noqa: E402
                           now, read_json, read_jsonl, read_loose, repo_files, risk_score, write_json, write_text)
 
 PLAN = CUR / "agent-plan.json"
@@ -283,8 +283,8 @@ def write_brief():
     text = (SKILL / "templates/brief.md").read_text(encoding="utf-8")
     live = CUR / "github-settings.md"  # read by a script, see github-settings.py
     text = (text.replace("{{root}}", os.getcwd()).replace("{{skill_dir}}", str(SKILL))
-            .replace("{{project_rules}}", rules.read_text(encoding="utf-8").strip()
-                     + ("\n\n" + live.read_text(encoding="utf-8").strip() if live.exists() else "")))
+            .replace("{{project_rules}}", rules.read_text(encoding="utf-8").strip())
+            + ("\n## GitHub\n" + live.read_text(encoding="utf-8").strip() + "\n" if live.exists() else ""))
     write_text(CUR / "brief.md", text)
 
 
@@ -348,6 +348,16 @@ def plan_update(plan, P, cats, a, profile):
         p = P.of(f)
         if p:
             by.setdefault(p["id"], []).append(f)
+    # A folder that was skipped by name until now, and that an area names since: nobody has read it yet.
+    base = load_sibling("baseline.py")
+    last = base.load()
+    before = Partitions(rows=base.manifest_rows(last))
+    had = before.reviewable if last.get("reads_named_folders") else reviewable
+    fresh = [f for f in repo_files() if not had(f) and P.reviewable(f) and f not in ch["changed"] + ch["added"]]
+    for f in fresh:
+        by.setdefault(P.of(f)["id"], []).append(f)
+    if fresh:
+        print(f"note: {len(fresh)} files are read for the first time, because an area names their folder now")
     for pid in ch.get("not_reviewed_last_time") or []:
         by.setdefault(pid, [])
     known = {k["partition"] for k in read_json(CUR / "known-findings.json", {"findings": []})["findings"]
@@ -678,6 +688,11 @@ def group(plan):
 
 def join(plan):
     """Agents that sorted at the same time can each have named the same root cause. -> is there anything to join?"""
+    late = [a["id"] for a in plan.doc["agents"] if a["stage"] == "join" and not all((CUR / o).exists() for o in a["outputs"])]
+    given_up = {g["what"].split(" (")[0] for g in (read_json(CUR / "coverage-gaps.json", {}) or {}).get("gaps") or []} if (CUR / "phase-05.done").exists() else set()
+    if late := [i for i in late if f"agent {i}" not in given_up]:
+        print(f"note: {', '.join(late)} has not answered. Wait for it, or start it again; then run merge-findings.py and `prove` again")
+        return True
     if not plan.doc.pop("join_due", False):
         return False
     rows, n = open_rows(), 1 + sum(a["stage"] == "join" for a in plan.doc["agents"])
@@ -797,7 +812,7 @@ def main():
         plan.doc["skipped_folders"] = skipped_dirs
         if skipped_dirs and a.mode in ("full", "update"):
             shown = list(skipped_dirs.items())
-            print("note: nobody reads these folders, because of their names: " + ", ".join(f"{f} ({n} lines)" for f, n in shown[:15])
+            print("note: nobody reads these folders, because of their names: " + ", ".join(f"{plain(f)} ({n} lines)" for f, n in shown[:15])
                   + (f" and {len(shown) - 15} more" if len(shown) > 15 else "")
                   + ". If one is deployed or served, name it in `paths_included` of a full-depth area, such as \"mock/**\", and plan again")
         write_json(CUR / "phase-05-skipped.json", {"skipped": [

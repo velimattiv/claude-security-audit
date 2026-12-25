@@ -3,6 +3,7 @@
 Every script runs from the root of the repository being audited.
 """
 import functools
+import fnmatch
 import hashlib
 import importlib.util
 import json
@@ -91,7 +92,7 @@ def write_text(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.unlink(missing_ok=True)
-    with open(tmp, "x", encoding="utf-8") as h:  # "x" never writes through a link somebody planted
+    with open(tmp, "x", encoding="utf-8", errors="replace") as h:  # "x" never writes through a link somebody planted
         h.write(text)
     os.replace(tmp, path)
 
@@ -191,7 +192,7 @@ def tracked(path):
 def output_dir():
     """Where the results go. The audited repository must not send them out of itself."""
     out = config().get("output_dir") or "docs/security-audit-output"
-    if not isinstance(out, str) or "\0" in out:
+    if not isinstance(out, str) or re.search(r"[\x00-\x1f\x7f]", out):  # a line break would become a rule of its own in git's exclude file
         die("output_dir in .claude-audit/config.json must be a path")
     root, out = os.getcwd(), os.path.normpath(out)
     full = os.path.normpath(os.path.join(root, out))
@@ -212,12 +213,13 @@ def keep_out_of_git():
     where, inside = git("rev-parse", "--git-path", "info/exclude"), (git("rev-parse", "--show-prefix") or "").strip()
     if where is None:
         return []
-    want = [(f"{AUDIT}/", f"{AUDIT}/x")]
+    want = [("", f"{AUDIT}/", f"{AUDIT}/x")]
     out = output_dir()
     if not os.path.isabs(out) and not out.startswith(".."):
         out = "" if out == "." else out + "/"
-        want += [(f"{out}*.sarif", f"{out}findings.sarif"), (f"{out}findings.json", f"{out}findings.json"), (f"{out}last-diff/", f"{out}last-diff/x")]
-    new = ["/" + re.sub(r"([\\\[\]?! #])", r"\\\1", inside + pattern) for pattern, sample in want
+        want += [(out, name, f"{out}{sample}") for name, sample in
+                 (("*.sarif", "findings.sarif"), ("findings.json", "findings.json"), ("last-diff/", "last-diff/x"))]
+    new = ["/" + re.sub(r"([\\\[\]*?! #])", r"\\\1", inside + folder) + name for folder, name, sample in want
            if subprocess.run(["git", "check-ignore", "-q", "--no-index", sample], capture_output=True).returncode == 1]
     if not new:
         return []
@@ -225,12 +227,17 @@ def keep_out_of_git():
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         old = path.read_text(encoding="utf-8", errors="surrogateescape") if path.exists() else ""
+        new = [x for x in new if x not in old.splitlines()]  # the project's own rules can overrule ours
+        if not new:
+            return []
         with open(path, "a", encoding="utf-8") as h:
             h.write(("\n" if old and not old.endswith("\n") else "") + "# security audit: working files, on this computer only\n" + "\n".join(new) + "\n")
     except OSError as e:
         print(f"note: cannot write {path} ({e.strerror}); do not commit {', '.join(new)}")
         return []
-    print(f"git now ignores {', '.join(new)}, on this computer only ({path}). The project's .gitignore is not touched")
+    if still := [s for f, _, s in want if subprocess.run(["git", "check-ignore", "-q", "--no-index", s], capture_output=True).returncode == 1]:
+        print(f"WARNING: the project's own ignore rules overrule this one: git still sees {plain(', '.join(still))}. Do not commit them")
+    print(f"added to {path}, on this computer only: {', '.join(new)}. The project's .gitignore is not touched")
     return new
 
 
@@ -284,16 +291,22 @@ class Partitions:
         return max(hits, key=risk_score) if hits else None
 
     def named(self, path):
-        """Does a full-depth area name the very folder that is otherwise skipped, such as `mock/**`? `src/**` does not name src/mock."""
+        """Does a full-depth area name the very folder that is otherwise skipped, as `mock/**` or `apps/*/mock/**` do? `src/**` does not name src/mock."""
         path = norm_path(path)
+        if "node_modules/" in path:
+            return False
+        *folders, file = path.split("/")
         for p, inc, exc in self._rx:
             if p.get("depth") == "inventory-only" or any(r.match(path) for r in exc):
                 continue
             for glob, rx in zip(p.get("paths_included") or [], inc):
-                glob = norm_path(str(glob).strip())
-                fixed = re.split(r"[*?\[]", glob)[0]
-                rest = path[len(fixed[:fixed.rfind("/") + 1]):] if fixed != glob else ""
-                if rx.match(path) and not NOT_SWEPT.search(rest) and "node_modules/" not in path:
+                if not rx.match(path):
+                    continue
+                said = norm_path(str(glob).strip()).split("/")
+                # a part with a wildcard names a folder only when the rest of it does: `mock*` does, `*` does not
+                own = [x for x in said if not re.search(r"[*?\[]", x) or NOT_SWEPT.search(re.sub(r"[*?]", "", x) + "/")]
+                if (all(any(fnmatch.fnmatchcase(d, x) for x in own) for d in folders if NOT_SWEPT.search(d + "/"))
+                        and (file in own or not NOT_SWEPT.search(file))):
                     return True
         return False
 
@@ -338,7 +351,7 @@ def file_lines(path):
     """The lines of a file, tidied, or none when it cannot be read."""
     try:
         return [line_text(x) for x in Path(norm_path(path)).read_text(encoding="utf-8", errors="replace").splitlines()]
-    except OSError:
+    except (OSError, ValueError):  # a path from an agent can hold anything
         return []
 
 

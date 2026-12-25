@@ -243,8 +243,14 @@ def report(b, plan):
     raised = sum(RANK[severity(r)] > RANK.get(r.get("severity_asserted"), 9) for r in live)
     if raised:
         W.append(f"- **Raised because flaws combine into an attack path:** {raised}")
-    if roots:
+    placed = {r["id"] for _, mine in roots for r in mine}
+    alone = sort([r for r in live if r["id"] not in placed and RANK[severity(r)] >= RANK["HIGH"]])
+    if roots or alone:
         W += ["\n## Start here\n"]
+    if alone:
+        W += ["These belong to no root cause. Look at them first.\n", "| Rating | Finding | Location | What to do |", "|---|---|---|---|",
+              *[f"| {severity(r)} | {cell(r['title'])} | {at(r)} | {cell(r.get('suggested_fix'))} |" for r in alone], ""]
+    if roots:
         if first:
             W += ["What to deal with first, in this order. Decide per root cause: fix now, later, or accept.\n", *cause_table(first)]
             for i, c in enumerate(first, 1):
@@ -262,6 +268,18 @@ def report(b, plan):
               "| Would be | Claim | Location | What decides it |", "|---|---|---|---|"]
         W += [f"| {severity(r)} | {cell(r['title'])} | {at(r)} | {cell(r.get('notes'))} |" for r in sort(questions)]
         W.append("")
+    known = []
+    if old or b["closed"] or b["accepted"]:
+        known = ["## Known findings\n", "| Now | Rating | Finding | Location | Evidence |", "|---|---|---|---|---|"]
+        for name, rows in (("still open", old), ("closed", b["closed"]), ("accepted", b["accepted"])):
+            for r in sort(rows):
+                lc = r.get("lifecycle") or {}
+                why = f"until {lc.get('expiry') or 'further notice'}: {lc.get('rationale') or ''}" if name == "accepted" else \
+                    r["description"] if name == "closed" else r.get("notes")
+                known.append(f"| {lc.get('kind') or name} | {severity(r) if name != 'closed' else '-'} | {cell(r['title'])} | {at(r)} | {cell(why)} |")
+        known.append("")
+    if diff:  # whether the known ones are fixed is what a fix-check is asked
+        W += known
     skipped = plan.get("skipped_folders") or {}
     W.append("## Coverage and gaps\n")
     if gaps:
@@ -292,15 +310,7 @@ def report(b, plan):
               "| If the control fails | Flaw | Location | Protected by |", "|---|---|---|---|"]
         W += [f"| {severity(r)} | {cell(r['title'])} | {places(r)} | {cell(r['protected_by'])} |" for r in sort(shielded)]
         W.append("")
-    if old or b["closed"] or b["accepted"]:
-        W += ["## Known findings\n", "| Now | Rating | Finding | Location | Evidence |", "|---|---|---|---|---|"]
-        for name, rows in (("still open", old), ("closed", b["closed"]), ("accepted", b["accepted"])):
-            for r in sort(rows):
-                lc = r.get("lifecycle") or {}
-                why = f"until {lc.get('expiry') or 'further notice'}: {lc.get('rationale') or ''}" if name == "accepted" else \
-                    r["description"] if name == "closed" else r.get("notes")
-                W.append(f"| {lc.get('kind') or name} | {severity(r) if name != 'closed' else '-'} | {cell(r['title'])} | {at(r)} | {cell(why)} |")
-        W.append("")
+    W += known
     if b["disputed"]:
         W += ["## Disputed\n", ("Someone tried to prove these and could not, or found the control that stops them. "
                                "A disproof can be wrong, and covers only what its scope says.\n"), "| Proposed | Claim | Location | What was examined |", "|---|---|---|---|"]

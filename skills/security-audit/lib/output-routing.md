@@ -88,5 +88,5 @@ If you are reading this recipe as the reason the deliverables are safe to
 commit, read those two instead.
 
 ⚠ **On a public repository the report is public too.** It describes how to exploit
-what is still open. Point `output:` at an ignored directory there, and commit only
+what is still open. Point `output:` at a directory outside the repository, or at an ignored one, and commit only
 `security-audit-baseline.json`, which holds titles and places but no steps.

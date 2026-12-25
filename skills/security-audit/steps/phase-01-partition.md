@@ -123,8 +123,8 @@ Set two more fields on each full-depth partition. `lib/plan-agents.py` uses them
   makes this project unusual. This is the most valuable thing you write.
 
 Folders called `mock`, `fixtures`, `tests`, `build`, `dist`, `vendor` or `generated` are
-skipped, unless a full-depth area names the folder itself: `mock/**` does, `src/**` does not
-name `src/mock`. When such a folder is deployed or served, give it an area.
+skipped, unless a full-depth area names the folder itself: `mock/**` and
+`apps/*/mock/**` do, `src/**` does not name `src/mock`. When such a folder is deployed or served, give it an area.
 
 ## 1.3 — Risk Scoring (0-9)
 
