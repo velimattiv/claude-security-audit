@@ -55,6 +55,19 @@ fixes after it, so its saved answers went through them again before scoring, wit
 same root causes. One application, one run: it shows that the design works, not by how
 much it is better.
 
+**v3.0.1 finds as much as v3.0.0.** Both ran on that application again, each twice in all,
+to see whether the changes cost any findings:
+
+| | Found of 33 | Extra | F3 | Cost at list price |
+|---|---|---|---|---|
+| v3.0.0, first and second run | 32 and 30 | 159 and 140 | 65.6 and 64.2 | $4.74 and $4.24 |
+| v3.0.1, first and second run | 31 and 31 | 142 and 156 | 66.0 and 64.0 | $4.80 and $4.27 |
+
+The first run of v3.0.1 listed 30. One more was in its report as an open question, although
+the checking agent had confirmed it. That fault, which v3.0.0 has too, was fixed, and the
+saved answers of both v3.0.1 runs went through the fixed scripts. So one or two flaws up or
+down between runs is chance, and the 32 above was a good run. One flaw was never found.
+
 **Claude Code's `/security-review`,** on one of the five (37 labelled flaws, matched by
 hand for everyone): 20 and 21 flaws in short lists of 22 and 26, for $5.14 and $4.37. The
 plain prompt had 34 in 75 rows for $1.11, v3's reading passes 36. It is made for
