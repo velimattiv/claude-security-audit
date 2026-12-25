@@ -52,6 +52,7 @@ write them.
 
 ```bash
 set -e
+[ ! -L .claude-audit ] || { echo "ERROR: .claude-audit is a link; look at where it points" >&2; exit 1; }
 mkdir -p .claude-audit/current/phase-04-scanners .claude-audit/cache .claude-audit/history
 SKILL_DIR=""
 SKILL_VERSION=""
@@ -510,7 +511,8 @@ For 2: `plan-agents.py prove --rest`, start the agents it names, `merge-findings
 it minor or wrong.
 
 For 3: run `track-github.py preview`, show the user the number and who can see
-them, and run `track-github.py upload --yes` only after a clear yes. Never upload
+them, and run `track-github.py upload --yes --repo <owner/name from the preview>` only
+after a clear yes. Never upload
 without being asked, and never upload raw scanner output.
 
 When the user decides about a root cause or a single finding, record it, or the next

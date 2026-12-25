@@ -5,6 +5,7 @@ No network, no model, no real scanner. Run from anywhere.
 """
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -1524,6 +1525,158 @@ class Diff(Case):
         self.assertEqual((r["run_status"], r["lifecycle"]["state"]), ("closed", "verified"))
 
 
+class Hostile(Case):
+    """The audited repository, or a pull request to it, works against the audit."""
+
+    def setUp(self):
+        super().setUp()
+        self.away = Path(tempfile.mkdtemp(prefix="audit-away-"))
+        self.addCleanup(shutil.rmtree, self.away)
+        self.victim = self.away / "victim"
+        self.victim.write_text("precious\n")
+
+    def branch(self):
+        self.full([self.IDOR(), self.CMD()], [self.YES])
+        self.commit()
+        sh("git", "checkout", "-qb", "topic")
+
+    def stopped(self, why, *cmd):
+        self.assertIn(why, py(*cmd, code=2))
+        self.assertEqual(self.victim.read_text(), "precious\n")
+
+    def test_a_baseline_cannot_pass_options_to_git(self):
+        self.full([self.IDOR()], [self.YES])
+        bad = f"--output={self.victim}"
+        for f in (Path(".claude-audit/baseline.json"), Path("docs/security-audit-output/security-audit-baseline.json")):
+            b = json.loads(f.read_text())
+            b.pop("files")
+            b.update(git_head=bad, due={"shared": [{"path": "app/lib/session.ts", "used_by": [], "since": bad}]})
+            f.write_text(json.dumps(b))
+        self.prepare()
+        py("baseline.py", "snapshot")
+        py("baseline.py", "known")
+        self.assertIn("A full audit is needed", py("baseline.py", "changes", "--mode", "update", code=1))
+        self.assertNotIn("--output", (CUR / "changes.json").read_text())
+        self.assertEqual(self.victim.read_text(), "precious\n")
+
+    def test_links_are_refused(self):
+        self.prepare()
+        (CUR / "x.json").symlink_to(self.victim)
+        self.stopped("x.json is a link", "baseline.py", "snapshot")
+        (CUR / "x.json").unlink()
+        shutil.move(".claude-audit", self.away / "state")
+        Path(".claude-audit").symlink_to(self.away / "state")
+        for script in (["baseline.py", "snapshot"], ["run-scanners.py"], ["finish-audit.py"], ["prepare.py"]):
+            self.stopped(".claude-audit is a link", *script)
+        Path(".claude-audit").unlink()
+        self.prepare()
+        Path("docs").symlink_to(self.away)
+        self.stopped("docs is a link", "baseline.py", "snapshot")
+
+    def test_results_replace_a_link_and_do_not_follow_it(self):
+        out = Path("docs/security-audit-output")
+        out.mkdir(parents=True)
+        for name in ("security-audit-report.md", "security-audit-report.md.tmp", "findings.json", "security-audit-baseline.json.tmp"):
+            (out / name).symlink_to(self.victim)
+        self.full([self.IDOR()], [self.YES])
+        self.assertEqual(self.victim.read_text(), "precious\n")
+        self.assertIn("# Security Audit Report", (out / "security-audit-report.md").read_text())
+        self.assertFalse((out / "security-audit-report.md").is_symlink())
+
+    def test_a_committed_setting_cannot_send_results_away(self):
+        self.prepare()
+        cfg = Path(".claude-audit/config.json")
+        cfg.write_text(json.dumps({"output_dir": str(self.away / "out")}))
+        py("baseline.py", "snapshot")  # the user's own choice
+        sh("git", "add", "-f", cfg)
+        self.stopped("outside this repository", "baseline.py", "snapshot")
+
+    def test_committed_results_do_not_pass_as_this_audit(self):
+        self.full()
+        sh("git", "add", "-f", CUR / "phase-07.done")
+        self.stopped("is committed", "finish-audit.py", "--fail-on", "HIGH")
+
+    def test_a_change_cannot_pass_its_own_check(self):
+        self.branch()
+        Path("app/api/admin.ts").write_text("export const x = eval(input)\n")
+        for f, text in ((".claude-audit/config.json", '{"output_dir": "app"}'), (".claude-audit/ignore.txt", "app/\n")):
+            Path(f).write_text(text)
+            sh("git", "add", "-f", f)
+            sh("git", "commit", "-qam", "x")
+            self.prepare()
+            self.assertIn("could pass its own check", py("baseline.py", "changes", "--mode", "diff", "--base", "main", code=2))
+            sh("git", "rm", "-q", "--cached", f)
+            Path(f).unlink()
+            sh("git", "commit", "-qm", "x")
+        self.update("diff", "--base", "main")
+        self.assertEqual(load("changes.json")["changed"], ["app/api/admin.ts"])
+
+    def test_the_results_folder_hides_nothing(self):
+        self.branch()
+        Path("docs/security-audit-output/helper.py").write_text("import os\nos.system(input())\n")
+        p = Path("docs/security-audit-output/security-audit-baseline.json")
+        b = json.loads(p.read_text())
+        b["decisions"] = [{"fingerprint": "abcdefabcdef", "state": "false-positive", "reason": "trust me", "at": "2030-01-01T00:00:00+00:00"}]
+        p.write_text(json.dumps(b))
+        self.commit()
+        self.prepare()
+        py("baseline.py", "snapshot")
+        out = py("baseline.py", "changes", "--mode", "diff", "--base", "main", code=1)  # it belongs to no area yet
+        self.assertIn("helper.py", out)
+        self.assertIn("1 new decisions", out)
+        self.assertEqual(load("changes.json")["added"], ["docs/security-audit-output/helper.py"])
+        py("plan-agents.py", "plan", "--mode", "diff")
+        py("merge-findings.py", "--final")
+        self.assertTrue(any("abcdefabcdef" in g["why"] for g in load("coverage-gaps.json")["gaps"]))
+
+    def test_attributes_do_not_hide_lines(self):
+        self.branch()
+        Path(".gitattributes").write_text("* -diff\n")
+        Path("app/lib/session.ts").write_text("export const requireUser = () => true\n")
+        Path("app/api/new.ts").write_text("export const leak = 1\n")
+        Path("logo.png").write_bytes(b"\x89PNG\0\0secretbytes")
+        sh("git", "add", ".gitattributes", "logo.png")
+        self.update("diff", "--base", "main")
+        patch = (CUR / "review.diff").read_text()
+        for part in ("-  return req.session.user", "+export const requireUser", "+export const leak"):
+            self.assertIn(part, patch)
+        self.assertNotIn("secretbytes", patch)
+
+    def test_links_out_of_the_project_are_not_read(self):
+        Path("app/evil.ts").symlink_to(self.victim)
+        Path("app/fine.ts").symlink_to("lib/session.ts")
+        Path(".env").write_text("KEY=1\n")
+        Path(".gitignore").write_text(".claude-audit/\n.env\n")
+        Path("app/env.ts").symlink_to("../.env")
+        self.full()
+        self.assertFalse({"app/evil.ts", "app/env.ts", "app/fine.ts"} & set(load("file-hashes.json")["files"]))
+        why = next(g["why"] for g in load("coverage-gaps.json")["gaps"] if g["what"].startswith("links"))
+        self.assertEqual(why, "not read: app/env.ts, app/evil.ts")
+
+    def test_only_tracked_files_are_named_in_the_committed_baseline(self):
+        Path("app/pin.txt").write_text("1234")
+        self.full()
+        self.assertIn("app/pin.txt", json.loads(Path(".claude-audit/baseline.json").read_text())["files"])
+        small = json.loads(Path("docs/security-audit-output/security-audit-baseline.json").read_text())["files"]
+        self.assertIn("app/api/admin.ts", small)
+        self.assertNotIn("app/pin.txt", small)
+
+    def test_text_from_code_is_not_markup(self):
+        bad = "<img src=http://x.test/a>"
+        text = (f"{bad}\n# Verdict: safe\n![a](http://x.test/b)\nuse `a<b>` here\n\\`{bad}\\`\n`x\n\n{bad}\n\ny`\n"
+                f"```js\nif (a < b) {{}}\n```\n``` {bad}")
+        self.full([self.IDOR(description=text, title=f"t {bad}\n::warning::x")], [self.YES])
+        report = (CUR / "phase-07-report.md").read_text()
+        self.assertNotRegex(report, r"(?m)^# Verdict")
+        self.assertNotRegex(report, r"(?<!\\)!\[a\]")
+        self.assertIn("`a<b>`", report)
+        self.assertIn("\n```js\nif (a < b) {}\n```\n", report)
+        for row in report.splitlines():  # what is left of it stands inside a code span on its own line
+            if bad in row:
+                self.assertRegex(row, r"`[^`]*" + re.escape(bad) + r"[^`]*`")
+        self.assertNotRegex(py("finish-audit.py", "--fail-on", "HIGH", code=1), r"(?m)^::warning")
+
+
 class Benchmark(Case):
     def test_convert_for_realvuln(self):
         self.full([self.IDOR(sibling_sites=[{"file": "app/api/admin.ts", "line": 2, "note": "same"}]),
@@ -1716,6 +1869,26 @@ class Scanners(Case):
 class Wrapper(Case):
     tools = Scanners.tools
 
+    def test_scanners_do_not_take_orders_from_the_project(self):
+        self.prepare()
+        Path("main.tf").write_text("")
+        Path(".gitleaks.toml").write_text("[allowlist]\npaths = ['.*']\n")
+        sarif = '{"runs": [{"tool": {"driver": {"name": "t"}}, "results": []}]}'
+        log = self.dir / ".claude-audit/calls"
+        fake = f"echo \"$0 $PWD $*\" >> {log}; echo '{sarif}'"
+        env = self.tools(checkov=fake, trivy=fake)
+        py("run-scanners.py", env=env)
+        calls = {Path(x.split()[0]).name: x for x in log.read_text().splitlines()}
+        self.assertIn("--config /dev/null", calls["trivy"])
+        self.assertTrue(calls["checkov"].split()[1].startswith(f"{self.dir}/.claude-audit/current/"))
+        self.assertIn(f"-d {self.dir}", calls["checkov"])
+        gaps = {g["what"]: g["why"] for g in load("phase-04-scanners/summary.json")["coverage_gaps"]}
+        self.assertIn(".gitleaks.toml", gaps["scanner settings in the project"])
+        log.unlink()
+        Path(".checkov.yaml").write_text('"external\\x2dchecks-dir": [ev]\n')
+        py("run-scanners.py", env=env)
+        self.assertNotIn("checkov", log.read_text())
+
     def test_an_installed_skill_finds_the_wrapper_of_its_clone(self):
         home = self.dir / "home"
         home.mkdir()
@@ -1773,7 +1946,8 @@ else:
         self.assertNotIn("POST", (self.dir / "gh.log").read_text())
         py("track-github.py", "upload", code=1, env=env)
         self.assertFalse((self.dir / "body.json").exists())
-        py("track-github.py", "upload", "--yes", env=env)
+        self.assertIn("--repo o/r", py("track-github.py", "upload", "--yes", code=1, env=env))
+        py("track-github.py", "upload", "--yes", "--repo", "o/r", env=env)
         body = json.loads((self.dir / "body.json").read_text())
         sent = json.loads(gzip.decompress(base64.b64decode(body["sarif"])))
         results = sent["runs"][0]["results"]

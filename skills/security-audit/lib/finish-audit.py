@@ -10,13 +10,12 @@ Exit 0: done. 1: done, but governance failures need a decision, or --fail-on
 matched. 2: it could not finish, and nothing was published.
 """
 import argparse
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from audit_common import (is_protected, CUR, LIB, RANK, SEVERITIES, die, fingerprint, load_sibling, now, output_dir, read_json,  # noqa: E402
+from audit_common import (is_protected, CUR, LIB, RANK, SEVERITIES, die, fingerprint, load_sibling, no_links, now, output_dir, plain, read_json,  # noqa: E402
                           read_jsonl, severity, write_json, write_jsonl, write_text)
 
 ROWS = CUR / "phase-07-findings-computed.jsonl"
@@ -124,12 +123,13 @@ def main():
         print("WARNING: an agent wrote a credential into the audit files. It was removed; rotate it. The report says where.")
 
     out = Path(output_dir())
-    out = out / "last-diff" if diff else out
-    out.mkdir(parents=True, exist_ok=True)
-    for src, dst in OUTPUTS.items():
-        shutil.copyfile(CUR / src, out / dst)
-    if (CUR / "findings.cyclonedx.json").exists():  # only when an SBOM was asked for
-        shutil.copyfile(CUR / "findings.cyclonedx.json", out / "findings.cyclonedx.json")
+    if diff:
+        out = out / "last-diff"
+        if not out.is_absolute():
+            no_links(out)
+    for src, dst in {**OUTPUTS, "findings.cyclonedx.json": "findings.cyclonedx.json"}.items():
+        if src in OUTPUTS or (CUR / src).exists():  # the SBOM only when it was asked for
+            write_text(out / dst, (CUR / src).read_text(encoding="utf-8"))
     write_text(CUR / "phase-07.done", now() + "\n")
     print(f"written to {out}/")
 
@@ -145,7 +145,7 @@ def main():
     if not diff and gate.get("governance_blocking"):
         print(f"{gate['governance_blocking']} governance failure(s) need a decision:")
         for g in read_jsonl(CUR / "phase-07-governance.jsonl")[0]:
-            print(f"  {g['title']}")
+            print(f"  {plain(g['title'])}")
         code = 1
     if not diff and not plan.get("scope") and not plan.get("only_categories"):
         r = subprocess.run([sys.executable, str(LIB / "baseline.py"), "write"], capture_output=True, text=True)
@@ -156,7 +156,7 @@ def main():
                and r["evidence_class"] in ("agent_judgement", "external_scanner") and not r.get("annexed_to")
                and r.get("confidence") != "POSSIBLE" and not is_protected(r) and RANK[severity(r)] >= RANK[a.fail_on]]
         for r in bad:
-            print(f"FAIL: {severity(r)} {r['id']} {r['file']}:{r['line']} {r['title']}")
+            print(plain(f"FAIL: {severity(r)} {r['id']} {r['file']}:{r['line']} {r['title']}"))
         gaps = read_json(CUR / "coverage-gaps.json", {"areas": []}).get("areas")
         if gaps:
             print(f"FAIL: not reviewed: {', '.join(gaps)}")

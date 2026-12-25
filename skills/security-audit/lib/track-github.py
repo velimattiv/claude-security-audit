@@ -38,10 +38,10 @@ def gh(*args, stdin=None, check=True):
     return r
 
 
-def repo():
+def repo(name=None):
     if not shutil.which("gh"):
         die("the GitHub command line tool `gh` is not installed", 1)
-    return json.loads(gh("repo", "view", "--json", "nameWithOwner,visibility,defaultBranchRef").stdout)
+    return json.loads(gh("repo", "view", *([name] if name else []), "--json", "nameWithOwner,visibility,defaultBranchRef").stdout)
 
 
 def load():
@@ -131,9 +131,12 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", choices=["preview", "upload", "dismissals"])
     ap.add_argument("--yes", action="store_true", help="the user saw the preview and agreed")
+    ap.add_argument("--repo", help="owner/name, as the preview showed it; an upload needs it")
     ap.add_argument("--apply", action="store_true")
     a = ap.parse_args()
-    info = repo()
+    if a.repo and not re.fullmatch(r"[\w.-]+/[\w.-]+", a.repo) or (a.repo or "").startswith("-"):
+        die("--repo must be owner/name")
+    info = repo(a.repo)
     if a.cmd == "dismissals":
         return dismissals(info, a.apply)
     doc, results = load()
@@ -141,6 +144,8 @@ def main():
     if a.cmd == "upload":
         if not a.yes:
             die("show the preview to the user first, then add --yes", 1)
+        if not a.repo:  # with a fork, `gh` may pick the parent project
+            die(f"name the repository the user agreed to: --repo {info['nameWithOwner']}", 1)
         upload(info, doc)
 
 

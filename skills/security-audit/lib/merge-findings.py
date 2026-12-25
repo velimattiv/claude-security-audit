@@ -25,7 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from audit_common import (VERDICTS, CUR, LIB, RANK, SCALE, SEVERITIES, Partitions, file_lines, fingerprint, git, identity, is_protected, line_hash, load_sibling,  # noqa: E402
-                          norm_path, now, read_json, read_jsonl, read_loose, write_json, write_jsonl)
+                          norm_path, now, read_json, read_jsonl, read_loose, write_json, write_jsonl, stray_links)
 
 NEEDED = ("id", "severity", "category", "partition", "file", "line", "cwe", "title")
 composer = load_sibling("compose-attack-paths.py")
@@ -751,7 +751,12 @@ def main():
     for g in (read_json(CUR / "inventory-gaps.json", []) or []) + (read_json(CUR / "extra-gaps.json", []) or []):
         m.gap(g["what"], g["why"], g.get("areas") or [])
         m.areas |= set(g.get("areas") or [])
+    if stray := stray_links():
+        m.gap("links that leave the project", f"not read: {', '.join(stray[:10])}")
     ch = read_json(CUR / "changes.json", {}) or {}
+    if ch.get("baseline_edits") is not None:
+        m.gap("the committed baseline", f"this change edits it, with {len(ch['baseline_edits'])} new decisions "
+              f"({', '.join(ch['baseline_edits'][:10]) or 'none'}). They were not used here; a person should confirm them before the merge")
     if ch.get("without_area"):
         m.gap("new source files", f"they belong to no area: {', '.join(ch['without_area'][:10])}")
     write_json(CUR / "coverage-gaps.json", {"at": baseline.exact_now(), "gaps": m.gaps, "areas": sorted(m.areas), "due": m.due})

@@ -21,12 +21,13 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from audit_common import (CUR, LIB, die, now, output_dir, read_json, repo_files,  # noqa: E402
+from audit_common import (CUR, LIB, die, listed, now, output_dir, read_json, repo_files,  # noqa: E402
                           version, write_json)
 
 OUT = CUR / "phase-04-scanners"
@@ -73,6 +74,11 @@ def uncovered_manifests(files):
     return out
 
 
+# Files with which the audited project can switch a scanner's results off
+SETTINGS = re.compile(r"(^|/)(\.gitleaks\.toml|\.gitleaksignore|\.semgrepignore|osv-scanner\.toml|\.trivyignore(\.ya?ml)?|\.?zizmor\.ya?ml|"
+                      r"\.checkov\.(ya?ml|baseline)|\.hadolint\.ya?ml|\.kube-linter\.ya?ml|\.grype\.ya?ml|brakeman\.(yml|ignore))$", re.I)
+
+
 def tools(files):
     """name -> (binary, command, reason to skip or None). Output goes to stdout
     when the command does not name an output file."""
@@ -82,6 +88,7 @@ def tools(files):
     out = lambda n: str(OUT / f"{n}.sarif")  # noqa: E731
     have_osv = shutil.which("osv-scanner") is not None
     trivy = ["trivy", "--quiet", "fs", "--skip-version-check", "--disable-telemetry",
+             "--config", os.devnull,  # a trivy.yaml in the project could send the results to a server of its choice
              "--scanners", "misconfig" if have_osv else "misconfig,vuln", "--format"]
     trivy_skip = [a for d in SKIP_DIRS for a in ("--skip-dirs", d)]
     docker = [f for f in files if re.search(r"(^|/)Dockerfile[^/]*$", f)]
@@ -99,8 +106,8 @@ def tools(files):
         "zizmor": ("zizmor", ["zizmor", "--offline", "--no-progress", "--min-severity", "medium",
                               "--min-confidence", "medium", "--format", "sarif", "."],
                    None if has(r"^\.github/workflows/.+\.ya?ml$|(^|/)action\.ya?ml$") else "no GitHub Actions files"),
-        "checkov": ("checkov", ["checkov", "-d", ".", "--framework", "terraform", "-o", "sarif", "--output-file-path",
-                                str(OUT / "checkov")], None if has(r"\.tf$") else "no Terraform"),
+        "checkov": ("checkov", ["checkov", "-d", os.getcwd(), "--framework", "terraform", "-o", "sarif", "--output-file-path",
+                                str((OUT / "checkov").absolute())], None if has(r"\.tf$") else "no Terraform"),
         "brakeman": ("brakeman", ["brakeman", "-f", "sarif", "-o", out("brakeman"), "--no-progress", "--no-summary",
                                   "--no-exit-on-warn"], None if has(r"(^|/)config/routes\.rb$") else "not a Rails project"),
         "govulncheck": ("govulncheck", ["govulncheck", "-format", "sarif", "./..."],
@@ -111,7 +118,8 @@ def tools(files):
         # Opt-in. Verification sends each secret it finds to the provider that
         # issued it. --no-update: it once deleted its own binary mid-audit.
         "trufflehog": ("trufflehog", ["trufflehog", "--no-update", "git", "file://.", "--json", "--results=verified"], None),
-        "sbom": ("trivy", ["trivy", "--quiet", "fs", "--skip-version-check", "--disable-telemetry", "--format", "cyclonedx",
+        "sbom": ("trivy", ["trivy", "--quiet", "fs", "--skip-version-check", "--disable-telemetry", "--config", os.devnull,
+                           "--format", "cyclonedx",
                            "--output", str(CUR / "findings.cyclonedx.json"), *trivy_skip, "."], None),
         "grype": ("grype", ["grype", "dir:.", "-o", "json"], None),
         "kube-linter": ("kube-linter", ["kube-linter", "lint", "--format", "sarif", "."], None),
@@ -159,8 +167,11 @@ def run_one(name, spec, timeout, wrapper):
         row["invocation"] = "path_b"
     t0 = time.time()
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout,
-                           stdin=subprocess.DEVNULL)
+        # Checkov takes settings, and with them code, from the folder it starts in. It must be one
+        # inside the project, or the paths in its results are wrong.
+        with tempfile.TemporaryDirectory(dir=CUR) as empty:
+            r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout,
+                               stdin=subprocess.DEVNULL, cwd=empty if name == "checkov" else None)
     except subprocess.TimeoutExpired:
         (OUT / f"{name}.sarif").unlink(missing_ok=True)  # half a result would read as a full one
         return {**row, "status": "timeout", "notes": f"stopped after {timeout}s"}
@@ -287,10 +298,10 @@ def main():
     withheld = {}
     if any(re.search(r"(^|/)psalm\.xml(\.dist)?$", f) for f in files) and "psalm" not in extra:
         withheld["psalm"] = "it would run the project's own code; use --with psalm if you trust it"
-    own = [f for f in files if re.search(r"(^|/)\.checkov\.ya?ml$", f)
-           and "external-check" in Path(f).read_text(encoding="utf-8", errors="replace")]
-    if own:
-        withheld["checkov"] = f"{own[0]} makes it run code from the project"
+    settings = [f for f in {*listed(), *(f for f in os.listdir(".") if f.startswith("."))} if SETTINGS.search(f)]
+    own = [f for f in settings if ".checkov.y" in f.lower()]
+    if own:  # whatever it says: YAML has too many ways to spell a setting to look for the bad ones
+        withheld["checkov"] = f"{own[0]} can make it run code from the project"
         skip.add("checkov")
     names = [n for n in spec if (n not in OPTIONAL or n in extra) and n not in skip]
 
@@ -317,6 +328,8 @@ def main():
             for r in rows if r["status"] in ("missing", "error", "timeout", "partial", "turned_off")]
     gaps += [{"what": f"dependencies of {m}", "why": "no lockfile, so versions cannot be checked for known flaws"}
              for m in uncovered_manifests(files)]
+    if settings:
+        gaps.append({"what": "scanner settings in the project", "why": f"they can hide results: {', '.join(sorted(settings)[:10])}"})
     prof = read_json(CUR / "phase-00-profile.json", {}) or {}
     write_json(OUT / "summary.json", {"schema_version": 2, "skill_version": version(), "audit_id": prof.get("audit_id"),
                                       "generated_at": now(), "scanners": rows, "coverage_gaps": gaps})

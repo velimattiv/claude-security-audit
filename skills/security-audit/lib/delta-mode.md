@@ -57,7 +57,9 @@ area) stays due and is planned again next time.
 **Decisions** are a log in the baseline, and the last one counts. Yours and a
 teammate's are combined when the committed baseline arrives through git. In a
 `diff`, decisions are read from the commit the branch started from: a pull request
-cannot dismiss its own findings.
+cannot dismiss its own findings. If the branch changes anything in `.claude-audit/`, the
+script stops: do not work around that, tell the user. Changes to the committed baseline
+are listed as a gap for a person to confirm.
 
 ## When a full audit is due
 

@@ -47,6 +47,7 @@ jobs:
           persist-credentials: false  # the agents need no write access
 
       - name: Install the skill, the scanners and Claude Code
+        # A tag can be moved. To rule that out, check out a commit you have looked at.
         run: |
           git clone --depth 1 --branch v3.0.0 https://github.com/velimattiv/claude-security-audit.git "$RUNNER_TEMP/csa"
           bash "$RUNNER_TEMP/csa/scripts/install-skill.sh" --harness claude

@@ -536,3 +536,14 @@ the old one and a new one, until the lead joins them in `duplicates.json`.
 
 Line moves, dismissals and closing of alerts follow GitHub's documentation. Nobody has
 confirmed them on a live repository.
+
+### 40. The project can still quiet a scanner
+
+The audit reads code the way its authors left it. Settings files that can switch off a
+scanner's results are listed as a gap, but comments such as `nosemgrep` or
+`gitleaks:allow` are not.
+
+### 41. Scanner checksums come from the scanner's own release
+
+`install-scanners.sh` checks every download against the checksums published next to it.
+That catches a broken or altered download, not a release that was itself replaced.

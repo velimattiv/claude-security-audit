@@ -2,6 +2,7 @@
 
 Every script runs from the root of the repository being audited.
 """
+import functools
 import hashlib
 import importlib.util
 import json
@@ -89,7 +90,9 @@ def write_text(path, text):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
+    tmp.unlink(missing_ok=True)
+    with open(tmp, "x", encoding="utf-8") as h:  # "x" never writes through a link somebody planted
+        h.write(text)
     os.replace(tmp, path)
 
 
@@ -129,22 +132,47 @@ def git(*args):
     return r.stdout if r.returncode == 0 else None
 
 
+RESULTS = ("security-audit-report.md", "security-audit-baseline.json", "findings.json", "findings.sarif", "findings.cyclonedx.json")
+
+
 def own_output(path):
-    """Is this one of the audit's own results? Reviewing those would feed the last report back in."""
-    out = os.path.normpath(output_dir()).replace(os.sep, "/")
-    names = ("security-audit-report.md", "security-audit-baseline.json", "findings.json", "findings.sarif", "findings.cyclonedx.json")
+    """Is this one of the audit's own results? Reviewing those would feed the last report back in.
+
+    Only the known names: anything else in that folder is somebody's file and gets reviewed.
+    """
     if path.startswith(str(AUDIT) + "/"):
         return True
-    return path in names if out == "." else path.startswith(out + "/")
+    folder, name = os.path.split(path)
+    out = output_dir()
+    return name in RESULTS and os.path.normpath(folder or ".") in (out, os.path.join(out, "last-diff"), "docs")
 
 
-def repo_files():
-    """Tracked files plus untracked files git does not ignore, without the audit's own."""
+def listed():
+    """Every path git tracks or would offer to add."""
     out = git("ls-files", "-z", "--cached", "--others", "--exclude-standard")
     if out is None:
         die("not a git repository")
-    return sorted({f for f in out.split("\0") if f and os.path.isfile(f)
-                   and not own_output(f)})
+    return sorted({f for f in out.split("\0") if f})
+
+
+def repo_files():
+    """Tracked files plus untracked files git does not ignore, without the audit's own.
+
+    A link is left out: its target is in the list itself, or it is not part of the project.
+    """
+    return [f for f in listed() if os.path.isfile(f) and not os.path.islink(f) and not own_output(f)]
+
+
+def stray_links():
+    """Links to something that is not part of the project. Nobody may read those as source code."""
+    paths = listed()
+    links = [f for f in paths if os.path.islink(f) and os.path.exists(f)]
+    if not links:
+        return []
+    root = os.path.realpath(".")
+    files = {os.path.join(root, f) for f in paths if not os.path.islink(f)}
+    inside = lambda f: any(x == f or x.startswith(f + os.sep) for x in files)  # noqa: E731
+    return [f for f in links if not inside(os.path.realpath(f))]
 
 
 def file_hash(path):
@@ -154,9 +182,53 @@ def file_hash(path):
         return None
 
 
+def tracked(path):
+    """What git tracks at or below a path, in any spelling a file system may treat as the same."""
+    return [f for f in (git("ls-files", "-z", "--", f":(icase){path}") or "").split("\0") if f]
+
+
+@functools.lru_cache(maxsize=None)
 def output_dir():
-    cfg = read_json(AUDIT / "config.json", {}) or {}
-    return cfg.get("output_dir") or "docs/security-audit-output"
+    """Where the results go. The audited repository must not send them out of itself."""
+    out = config().get("output_dir") or "docs/security-audit-output"
+    if not isinstance(out, str) or "\0" in out:
+        die("output_dir in .claude-audit/config.json must be a path")
+    root, out = os.getcwd(), os.path.normpath(out)
+    full = os.path.normpath(os.path.join(root, out))
+    if full != root and not full.startswith(root + os.sep):
+        if tracked(AUDIT / "config.json"):
+            die(f"the committed .claude-audit/config.json sends the results to {out}, outside this repository. If you want that, "
+                f"take the file out of git: git rm --cached .claude-audit/config.json")
+        return out
+    out = os.path.relpath(full, root)
+    no_links(out)
+    return out
+
+
+def no_links(path):
+    """Stop when a folder on the way is a link: what is written there would land somewhere else."""
+    at = ""
+    for part in Path(path).parts:
+        at = os.path.join(at, part)
+        if os.path.islink(at):
+            die(f"{at} is a link. The audit does not write through links; pass another folder with `output:`")
+
+
+def guard():
+    """Everything in .claude-audit counts as the audit's own work, so nothing there may come from the audited repository."""
+    links = [str(AUDIT)] if AUDIT.is_symlink() else [
+        os.path.join(d, n) for d, dirs, files in os.walk(AUDIT) for n in dirs + files if os.path.islink(os.path.join(d, n))]
+    if links:
+        die(f"{links[0]} is a link. The audit does not work through links. Look at where it points, then remove it")
+    if AUDIT.exists():
+        mine = [f for f in tracked(AUDIT) if f.lower().rstrip("/") == str(AUDIT) or f.lower().startswith(str(CUR))]
+        if mine:
+            die(f"{mine[0]} is committed, so it could pass as the result of this audit. Take it out of git: git rm -r --cached {mine[0]}")
+
+
+def plain(s):
+    """One line without control characters, for a terminal or a log that acts on line starts."""
+    return re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+", " ", str(s if s is not None else "")).strip()
 
 
 def config():
@@ -274,3 +346,6 @@ def count_lines(path):
 
 def exact_now():
     return datetime.now(timezone.utc).isoformat()
+
+
+guard()  # on import, so that no script can forget it

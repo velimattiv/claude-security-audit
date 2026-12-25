@@ -56,7 +56,12 @@ only: it has not run on a large codebase yet. [docs/BENCHMARKS.md](docs/BENCHMAR
 - The installer kept its backup inside the skills folder, where harnesses loaded it
   as a second skill (#48). Backups now go to `skill-backups/` beside it.
 - Psalm and Checkov could run the audited project's own code. Psalm now runs on
-  request only, and Checkov is held back when the project's configuration loads code.
+  request only, and Checkov is held back when the project brings its own settings.
+- An audited project could make the audit write outside the repository, through links or
+  its own settings. The scripts now refuse links and committed audit state.
+- A `trivy.yaml` in the audited project could send scan results to another server.
+  It is no longer read. Other scanner settings that can hide results are listed as a gap.
+- `install-scanners.sh` replaces a program only after its download is verified.
 - Semgrep could not start in the scanner container, and Trivy fell back to old checks:
   their folders were not writable.
 - An acceptance with a plain date as its expiry crashed the severity gate.

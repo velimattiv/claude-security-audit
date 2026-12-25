@@ -179,19 +179,23 @@ fetch_checksum_from_release() {
 #   download_verified <url> <checksums-url> <asset-filename> <dest>
 download_verified() {
   local url="$1" checksums_url="$2" asset="$3" dest="$4"
-  local expected
+  local expected part
   expected="$(fetch_checksum_from_release "$checksums_url" "$asset")"
   if [ -z "$expected" ]; then
     err "cannot fetch checksum for $asset from $checksums_url"
     return 1
   fi
   log "Downloading $asset from $url"
+  # Beside the destination and under another name, so that a working program is
+  # only ever replaced by a verified one.
+  part="$(mktemp "$dest.XXXXXX")" || return 1
   if command -v curl >/dev/null 2>&1; then
-    curl -sSfL "$url" -o "$dest" || return 1
+    curl -sSfL "$url" -o "$part" || { rm -f "$part"; return 1; }
   else
-    wget -qO "$dest" "$url" || return 1
+    wget -qO "$part" "$url" || { rm -f "$part"; return 1; }
   fi
-  verify_sha256 "$dest" "$expected" || return 1
+  verify_sha256 "$part" "$expected" || { rm -f "$part"; return 1; }
+  chmod 644 "$part" && mv -f "$part" "$dest" || { rm -f "$part"; return 1; }
 }
 
 # --- --check mode ------------------------------------------------------------

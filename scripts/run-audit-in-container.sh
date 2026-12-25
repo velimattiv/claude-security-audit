@@ -165,7 +165,7 @@ case "$CMD" in
       gitleaks-history) INNER="GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=/target gitleaks git /target --exit-code 0 --report-format sarif --report-path /target/.claude-audit/current/phase-04-scanners/gitleaks-history.sarif$EXTRA_JOINED" ;;
       zizmor)     INNER="zizmor --offline --no-progress --min-severity medium --min-confidence medium --format sarif$EXTRA_JOINED /target > /target/.claude-audit/current/phase-04-scanners/zizmor.sarif" ;;
       trufflehog) INNER="trufflehog --no-update git file:///target --json --results=verified$EXTRA_JOINED > /target/.claude-audit/current/phase-04-scanners/trufflehog.jsonl" ;;
-      trivy)      INNER="trivy fs --scanners misconfig --format sarif --output /target/.claude-audit/current/phase-04-scanners/trivy.sarif$EXTRA_JOINED /target" ;;
+      trivy)      INNER="trivy fs --config /dev/null --scanners misconfig --format sarif --output /target/.claude-audit/current/phase-04-scanners/trivy.sarif$EXTRA_JOINED /target" ;;
       hadolint)   INNER="find /target -name Dockerfile -not -path '*/node_modules/*' | xargs -I {} hadolint --format sarif$EXTRA_JOINED {}" ;;
       "")
         echo "ERROR: 'scan' needs a scanner name: semgrep | osv-scanner | gitleaks | gitleaks-history | trivy | zizmor | trufflehog | hadolint" >&2

@@ -26,8 +26,30 @@ METHODS = [("OWASP ASVS", "ASVS-"), ("OWASP Top 10 (web)", "A"), ("OWASP API Top
            ("OWASP LLM Top 10", "LLM"), ("OWASP Agentic Top 10", "ASI")]
 
 
+def prose(s):
+    """Text an agent wrote from code it read. It may look like markup, and must not work as any."""
+    s = re.sub(r"[^\S\n]", " ", re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", " ", str(s or "")))
+    out = []
+    # what counts as code here must count as code for every Markdown reader, or it hides markup
+    for i, part in enumerate(re.split(r"(?<!`)((`+)(?!`).+?(?<!`)\2(?!`))", s, flags=re.S)):
+        if i % 3 == 1:
+            if re.fullmatch(r"```[^`\n]*\n(?:(?!```).)*\n```", part, re.S):
+                out.append("\n" * (not "".join(out).endswith("\n")) + part + "\n")
+            else:
+                out.append(re.sub(r"\s*\n\s*", " ", part))
+        elif i % 3 == 0:
+            part += "\\" * ((len(part) - len(part.rstrip("\\"))) % 2)  # it would undo the start of the code after it
+            part = re.sub(r"[<`]|!(?=\[)", lambda m: {"<": "&lt;", "`": "\\`", "!": "\\!"}[m[0]], part)
+            out.append(re.sub(r"(?m)^(\s*)(#+\s|=+\s*$|-+\s*$)", r"\1\\\2", part))
+    return "".join(out)
+
+
+def line(s):
+    return prose(re.sub(r"\s+", " ", str(s or "")))
+
+
 def cell(s):
-    return re.sub(r"\s+", " ", str(s or "")).replace("|", "\\|")
+    return line(s).replace("|", "\\|")
 
 
 def at(r):
@@ -80,26 +102,26 @@ def route(rows):
 
 def block(r):
     status = {"open": "known, still open", "reopened": "**back again**"}.get(r.get("run_status"), "new")
-    x = [f"##### {r['title']}", "",
-         f"`{r['id']}` · **{severity(r)}** · {r.get('confidence')} · {', '.join(cwes(r))} · {at(r)} · {status}", "", r["description"]]
+    x = [f"##### {line(r['title'])}", "",
+         f"`{r['id']}` · **{severity(r)}** · {r.get('confidence')} · {', '.join(cwes(r))} · {at(r)} · {status}", "", prose(r["description"])]
     if r.get("first_seen_at") and r.get("run_status") != "new":
         x += ["", f"**First seen:** {str(r['first_seen_at'])[:10]}"]
     if r.get("attacked"):
-        x += ["", f"**An independent check:** {r['attacked']}. {r.get('notes', '')}"]
+        x += ["", f"**An independent check:** {r['attacked']}. {prose(r.get('notes'))}"]
     elif r.get("notes"):
-        x += ["", f"**Note:** {r['notes']}"]
+        x += ["", f"**Note:** {prose(r['notes'])}"]
     asserted = r.get("severity_asserted")
     if asserted and asserted != severity(r):
         x += ["", f"**Rating:** the reviewer proposed {asserted}; the severity gate made it {severity(r)} "
                   f"({', '.join(r.get('escalation_rules') or ['see severity_history'])})."]
     if r.get("sibling_sites"):
         x += ["", "**Same flaw elsewhere:** " + "; ".join(
-            f"`{s.get('file')}:{s.get('line')}` {s.get('note') or ''}".strip() for s in r["sibling_sites"])]
+            f"`{s.get('file')}:{s.get('line')}` {line(s.get('note'))}".strip() for s in r["sibling_sites"])]
     if r.get("suggested_fix"):
-        x += ["", f"**Suggested fix** ({r.get('fix_confidence', 'untested')}): {r['suggested_fix']}"]
+        x += ["", f"**Suggested fix** ({r.get('fix_confidence', 'untested')}): {prose(r['suggested_fix'])}"]
     p = r.get("verification_probe")
     if isinstance(p, dict):
-        x += ["", f"**Proves the fix:** {p.get('request')} → {p.get('expected')}"]
+        x += ["", f"**Proves the fix:** {line(p.get('request'))} → {line(p.get('expected'))}"]
     return "\n".join(x) + "\n"
 
 

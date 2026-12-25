@@ -26,7 +26,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from audit_common import (AUDIT, CUR, LIB, RANK, Partitions, die, file_hash, git, load_sibling,  # noqa: E402
-                          norm_path, now, output_dir, own_output, parse_time, file_lines, identity, read_json, read_jsonl, repo_files, risk_score,
+                          norm_path, now, output_dir, own_output, parse_time, plain, file_lines, identity, read_json, read_jsonl, repo_files,
+                          reviewable, risk_score, stray_links,
                           severity, version, write_json)
 
 FULL = AUDIT / "baseline.json"
@@ -70,7 +71,7 @@ def with_decisions(doc, log):
 
 def moved_files(base, commit):
     """{old path: new path} for files that were renamed since the baseline."""
-    out = git("diff", "-M", "--diff-filter=R", "--name-status", "-z", commit, "--") if commit else None
+    out = git("diff", "-M", "--diff-filter=R", "--name-status", "-z", "--end-of-options", commit, "--") if commit else None
     parts = (out or "").split("\0")
     moved = dict(zip(parts[1::3], parts[2::3]))
     cur = (read_json(CUR / "file-hashes.json", {}) or {}).get("files") or {}
@@ -110,6 +111,21 @@ def follow(base, commit):
     return base
 
 
+COMMIT = re.compile(r"[0-9a-f]{7,64}")
+
+
+def tidy(doc):
+    """A baseline is a file from the repository: what it calls a commit goes to git and into prompts."""
+    if not isinstance(doc, dict):
+        die("the baseline is not a JSON object")
+    sha = lambda v: v if isinstance(v, str) and COMMIT.fullmatch(v) else None  # noqa: E731
+    doc["git_head"] = sha(doc.get("git_head"))
+    for s in (doc.get("due") or {}).get("shared") or []:
+        if "since" in s:
+            s["since"] = sha(s["since"])
+    return doc
+
+
 def dismissal(d):
     return f"Dismissed by {d.get('owner') or 'the maintainer'}: {d['reason']}"[:400]
 
@@ -140,6 +156,7 @@ def load(required=True, ref=None):
         if required:
             die("no baseline: run a full audit first", 1)
         return None
+    docs = [tidy(d) for d in docs]
     best = max(docs, key=lambda d: parse_time(d.get("created_at")) or datetime.min.replace(tzinfo=timezone.utc))
     # same run in both places: the full copy, listed first, has more detail
     doc = next(d for d in docs if d.get("created_at") == best.get("created_at"))
@@ -182,7 +199,8 @@ def compare(base):
         old = base["files"]
         return ([f for f in cur if f in old and old[f] != cur[f]], [f for f in cur if f not in old],
                 [f for f in old if f not in cur]), None
-    out = git("diff", "--name-status", "--no-renames", "-z", base.get("git_head") or "none", "--")
+    head = base.get("git_head")
+    out = git("diff", "--name-status", "--no-renames", "-z", "--end-of-options", head, "--") if head else None
     if out is None:  # a v2 baseline has no file hashes
         return None, "the baseline has no file hashes and its commit is not in this clone"
     parts = [x for x in out.split("\0") if x]
@@ -207,6 +225,46 @@ def manifest_rows(base):
     return out
 
 
+def is_text(path, commit):
+    """Would a reviewer want to see the lines of this file, whatever .gitattributes says?"""
+    if reviewable(path):
+        return True
+    try:
+        now_ = Path(path).read_bytes() if not os.path.islink(path) else b""
+    except OSError:
+        now_ = b""
+    old = subprocess.run(["git", "show", f"{commit}:./{path}"], capture_output=True).stdout if commit else b""
+    return b"\0" not in now_ + old
+
+
+def patch_of(commit, named):
+    """The change as text. `*.py -diff` in .gitattributes would show "Binary files differ" instead."""
+    base = ["diff", "--no-renames", "--no-ext-diff", "--no-textconv"]
+    rows = [x.split("\t", 2) for x in (git(*base, "--numstat", "-z", commit, "--") or "").split("\0") if x.count("\t") == 2]
+    want = set(named)
+    hidden = [f for a, _, f in rows if a == "-" and f in want and is_text(f, commit)]
+    rest = [f for f in named if f not in set(hidden)]
+    out = ""
+    for flags, files in (([], rest), (["--text"], hidden)):
+        for i in range(0, len(files), 500):
+            got = git(*base, *flags, "--unified=10", commit, "--", *[f":(literal){f}" for f in files[i:i + 500]])
+            if got is None:
+                die("git could not produce the diff")
+            out += got
+    return out
+
+
+def baseline_edits(commit):
+    """What a change does to the committed baseline. It is not applied here, but it would be after a merge."""
+    path = pruned_path()
+    if path.is_absolute() or git("diff", "--name-only", commit, "--", str(path)) in ("", None):
+        return None
+    def quiet(doc):
+        return {str(f.get("fingerprint")): f for k in ("decisions", "refuted_retained") for f in doc.get(k) or []}
+    old, new = (json.loads(git("show", f"{commit}:./{path}") or "{}")), read_json(path, {}) or {}
+    return sorted(set(quiet(new)) - set(quiet(old)))
+
+
 def changes(mode, base_ref):
     base = load() if mode == "update" else None
     if not (CUR / "file-hashes.json").exists():
@@ -220,6 +278,10 @@ def changes(mode, base_ref):
         mb = (git("merge-base", base_ref, "HEAD") or "").strip()
         if not mb:
             die(f"no common history with {base_ref}; fetch more commits (fetch-depth: 0)")
+        own = git("diff", "--name-only", "-z", mb, "HEAD", "--", f":(icase){AUDIT}")
+        if own is None or own:
+            die(f"this change edits the audit's own settings or state ({(own or 'unknown').split(chr(0))[0]}), so it could pass its own check. "
+                f"A person has to look at that part; bring it in separately")
         names = [x for x in (git("diff", "--name-status", "--no-renames", "-z", mb, "--") or "").split("\0") if x]
         pairs = list(zip(names[::2], names[1::2]))
         # files not committed yet are part of the change too
@@ -229,18 +291,17 @@ def changes(mode, base_ref):
                  [f for s, f in pairs if s[0] == "D"])
         delta = tuple([f for f in x if not own_output(f)] for x in delta)
         named = [f for x in delta for f in x if f not in fresh]
-        patch = git("diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--unified=10", mb, "--",
-                    *([f":(literal){f}" for f in named] if len(named) < 1000 else ["."])) if named else ""
-        if patch is None:
-            die("git could not produce the diff")
+        patch = patch_of(mb, named) if named else ""
         for f in fresh:
             if own_output(f):
                 continue
-            r = subprocess.run(["git", "diff", "--no-index", "--no-ext-diff", "--no-textconv", "--", "/dev/null", f],
+            r = subprocess.run(["git", "diff", "--no-index", "--no-ext-diff", "--no-textconv",
+                                *(["--text"] if is_text(f, None) else []), "--", "/dev/null", f],
                                capture_output=True, text=True, encoding="utf-8", errors="replace")
             patch += r.stdout
         (CUR / "review.diff").write_text(patch, encoding="utf-8")
         doc["baseline_commit"] = mb
+        doc["baseline_edits"] = baseline_edits(mb)
         base = load(required=False, ref=mb)
     else:
         delta, why = compare(base)
@@ -255,7 +316,8 @@ def changes(mode, base_ref):
         doc["baseline_age_days"] = age.days
     if base:
         base = follow(base, doc["baseline_commit"])
-    changed, added, removed = ([norm_path(f) for f in x] for x in delta)
+    stray = set(stray_links())
+    changed, added, removed = ([norm_path(f) for f in x if f not in stray] for x in delta)
 
     if not (CUR / "partitions.json").exists():
         rows = manifest_rows(base)
@@ -318,6 +380,9 @@ def changes(mode, base_ref):
     write_json(CUR / "known-findings.json", {"findings": known})
     print(f"{len(changed)} changed, {len(added)} new, {len(removed)} removed files in {len(areas)} areas | "
           f"{len(shared)} shared controls | {sum(bool(k['recheck']) for k in known)} of {len(known)} known findings to recheck")
+    if doc.get("baseline_edits") is not None:
+        print(f"note: this change edits the committed baseline, with {len(doc['baseline_edits'])} new decisions. They do not count here, "
+              f"but they will after a merge: a person should confirm them")
     if doc.get("advice"):
         print(f"note: {doc['advice']}; consider a full audit")
     if homeless:
@@ -367,6 +432,9 @@ def save(doc):
                        for f in doc.get("closed") or []]
     small["findings_carryover"] = [{k: f[k] for k in PRUNED if f.get(k) is not None} for f in doc["findings_carryover"]]
     small["surface"] = [{k: s.get(k) for k in ("id", "registration_file", "handler_file", "handler_hash")} for s in doc["surface"]]
+    # names and hashes of files that are not in git stay on this machine
+    have = set((git("ls-files", "-z") or "").split("\0"))
+    small["files"] = {f: h for f, h in (doc.get("files") or {}).items() if f in have}
     # A person's "false positive" must survive a fresh clone, or it comes back.
     small["refuted_retained"] = [{k: f[k] for k in (*PRUNED, "refutation_scope") if f.get(k) is not None}
                                  for f in doc.get("refuted_retained") or [] if f.get("dismissed_by_person")]
@@ -380,7 +448,6 @@ def save(doc):
         die(f"the credential check on the baseline could not run: {r.stderr[-300:]}", 1)
     if r.returncode == 3:
         print("WARNING: a credential was removed from the baseline. The audit wrote it; see baseline-gate.json")
-    pruned_path().parent.mkdir(parents=True, exist_ok=True)
     os.replace(full, FULL)
     write_json(pruned_path(), read_json(pending))
 
@@ -515,7 +582,7 @@ def show():
     for f in sorted(doc["findings_carryover"], key=lambda f: -RANK[severity(f)]):
         lc = f.get("lifecycle") or {}
         tag = f"{lc.get('kind') or 'accepted'} until {lc.get('expiry') or 'further notice'}" if is_accepted(f) else "open"
-        print(f"{severity(f):<8} {tag:<30} {f.get('root_cause') or '-':<12} {known_id(f, twice)}  {f['file']}:{f.get('line')}  {f['title'][:80]}")
+        print(f"{severity(f):<8} {tag:<30} {f.get('root_cause') or '-':<12} {known_id(f, twice)}  {plain(f['file'])}:{f.get('line')}  {plain(f['title'])[:80]}")
     print(dict(Counter(severity(f) for f in doc["findings_carryover"] if not is_accepted(f))), "open")
 
 
