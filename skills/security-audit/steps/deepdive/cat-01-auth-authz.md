@@ -1,7 +1,6 @@
 # Deep Dive #1 — Auth & Authz
 
-**Role.** Sub-agent loaded via `templates/subagent-prompt.md` with this file
-as the `phase-specific-method-body`.
+**Role.** Method for the agents that review this category.
 
 **Category.** `auth`.
 

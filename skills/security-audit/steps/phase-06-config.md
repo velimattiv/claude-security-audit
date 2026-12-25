@@ -1,59 +1,25 @@
 # Phase 6 — Config + Methodology Spine
 
-## 🛑 MANDATORY EXECUTION RULES (READ FIRST)
+## Run it
 
-📋 **This phase MUST produce, on disk, before advancing:**
-- `.claude-audit/current/phase-06-config.json` (CORS / headers / cookies / errors / env / rate-limit / transport / CI-CD findings)
-- `.claude-audit/current/phase-06-asvs.jsonl` (one row per ASVS L2 sub-item where relevant)
-- `.claude-audit/current/phase-06-api-top10.jsonl` (per-surface mapping to API Top 10 2023)
-- `.claude-audit/current/phase-06-llm-top10.jsonl` — ALWAYS written. If `profile.llm_usage.detected == false` or `kind == "internal"`, write a zero-byte file (the file's presence is the signal that the gate ran).
-- `.claude-audit/current/phase-06-web-top10.jsonl` — ALWAYS written. One row per OWASP Top 10:2025 (web) category (A01..A10) with counts + pointers (§6.16). A pure roll-up from existing findings' CWEs; never gated.
-- `.claude-audit/current/phase-06-agentic-top10.jsonl` — ALWAYS written. If `profile.mcp_agentic.detected != true`, write a zero-byte file (the file's presence is the signal that the gate ran). Otherwise one row per ASI01..ASI10 (§6.17).
-- `.claude-audit/current/phase-06-linddun.jsonl` — ALWAYS written. If `profile.pii.detected == false`, write a zero-byte file.
-- `.claude-audit/current/phase-06-stride/*.md` — one Markdown file per top-N partition (filename uses the partition id, e.g. `services-api.md`)
-- `.claude-audit/current/phase-06-egress.jsonl` — Authorized-Egress reconciliation findings (§6.19). ALWAYS written; zero-byte only when `phase-02-sinks.json` has no sinks.
-- `.claude-audit/current/phase-06-collections.jsonl` — collection-scoping reconciliation findings (§6.20). ALWAYS written; zero-byte only when `phase-02-collections.json` has no collections.
-- `.claude-audit/current/phase-06.done`
+The plan has one `config` agent for sections 6.1 to 6.8 and
+`steps/deepdive/lens-exposure.md`, and one `privacy` agent for 6.12 and 6.13 when
+the profile says the project holds personal data. They run together with the
+Phase 5 agents. You start them and do not do this work yourself.
 
-🔁 **Methodology fan-out is MANDATORY (per §6.9, §6.12, §6.13):**
-- ASVS: invoke one Agent sub-agent per ASVS category. Do NOT summarize all ASVS categories in a single pass.
-- LINDDUN: invoke a sub-agent per (entity × threat-category) when PII is detected.
-- STRIDE: invoke a sub-agent per top-N partition.
+**Writes** `phase-06-config.json`, and `phase-06-linddun.jsonl` with
+`phase-06-stride/*.md` when the privacy agent runs. `merge-findings.py` checks
+them and writes `phase-06.done`.
 
-⛔ **DO NOT advance to Phase 7** until every file above exists (empty JSONLs are fine for legitimately-gated methodologies) AND the Verify block prints `phase-06 verified`.
-
-📖 Phase 7 synthesis computes the methodology coverage matrix from these JSONLs. Empty-when-shouldn't-be-empty or missing methodology files ⇒ the report's "Methodology Coverage" section is misleading.
-
----
-
-**Goal.** Audit whole-application configuration (CORS, security headers,
-cookies, error handling, env-var exposure, transport config, outbound-
-client config, CI/CD pipeline) AND apply the structured OWASP
-methodology spines (ASVS, API Top 10, LLM Top 10, LINDDUN, STRIDE).
-
-**Inputs.** All Phase 0-5 artifacts in `.claude-audit/current/`.
-
-**Outputs.**
-- `.claude-audit/current/phase-06-config.json` — config findings.
-- `.claude-audit/current/phase-06-asvs.jsonl` — ASVS checklist coverage
-  per category (one line per ASVS sub-item where relevant).
-- `.claude-audit/current/phase-06-api-top10.jsonl` — API Top 10 mapping
-  per attack-surface row.
-- `.claude-audit/current/phase-06-llm-top10.jsonl` — LLM Top 10 (if LLM
-  usage detected; else empty).
-- `.claude-audit/current/phase-06-web-top10.jsonl` — OWASP Top 10:2025
-  (web) mapping, one row per A01..A10 (always written; roll-up).
-- `.claude-audit/current/phase-06-agentic-top10.jsonl` — Agentic
-  Applications 2026 coverage (if `mcp_agentic.detected`; else empty).
-- `.claude-audit/current/phase-06-linddun.jsonl` — LINDDUN privacy review
-  (if PII detected; else empty).
-- `.claude-audit/current/phase-06-stride/<partition>.md` — STRIDE table
-  per top-N partition.
-- `.claude-audit/current/phase-06.done`
-
-**Execution.** Single orchestrator pass for §6.1-6.7 (config). Fan-out
-sub-agents for §6.8-6.12 (methodology spines) — one per methodology per
-partition, 8 concurrent cap.
+- **ASVS (6.9) only on request** (`asvs: yes`). Everything it found in the last
+  measured run, the reviewers had found too, and it cost more than any of them.
+- **The Top 10 lists (6.10, 6.11, 6.16, 6.17) are not a separate step.** Findings
+  carry `owasp_ids` and the report counts them.
+- **The data-exit and list checks (6.19, 6.20)** run in `lib/inventory.py join`.
+  Their output is a list of leads for the reviewers. When measured, 16 of 81 and
+  1 of 73 were true, so they are never findings by themselves. Steps 2 of both
+  sections describe how a reviewer confirms one.
+- **SSDF (6.18)** only when the user asks for it.
 
 ---
 
@@ -160,50 +126,14 @@ From `profile.deployment.ci.*`:
 Cross-reference zizmor SARIF if present. Findings tagged
 `category: deployment`, `owasp_ids: ["ASVS-V14.1", "API8:2023"]`.
 
-## 6.9 — ASVS 4.0.3 Level 2 spine
+## 6.9 — ASVS 4.0.3 Level 2 — on request
 
-Invoke the **active harness's general-purpose sub-agent primitive** once per
-ASVS L2 category (V1 through V17, 17 sub-agents), using the adapter in
-`workflow.md §5`. For each category, the invocation has:
-- `description`: a short label like `"ASVS L2 V6 (Crypto)"`.
-- the host-specific general-purpose selector from `workflow.md §5`.
-- `prompt`: the ASVS L2 spec for that category (curated subset in
-  `lib/asvs-l2.md`) plus a category-specific file seed
-  (e.g. V6 Crypto → `lib/crypto-imports.md`).
-
-Concurrency cap: 8 in flight (same window-dispatch procedure as Phase 5 §5.2
-Step B). Use the harness's high-capability general-purpose model without
-hardcoding a provider-specific model ID. Do NOT collapse the 17 categories
-into a single summary pass, each sub-agent is doing targeted file inspection
-against its category's required controls.
-
-Each sub-agent appends JSONL rows to its own per-category file at
-`.claude-audit/current/phase-06-asvs-<cat>.jsonl`. After all 17 return,
-the orchestrator concatenates them into the canonical aggregate via
-this **literal Bash command** (with a count check so a partial fan-out
-fails loudly instead of producing a partial aggregate):
-
-```bash
-count=$(ls .claude-audit/current/phase-06-asvs-*.jsonl 2>/dev/null | wc -l)
-if [ "$count" -ne 17 ]; then
-  echo "ERROR: expected 17 ASVS per-category files, got $count — sub-agents failed or were not all dispatched" >&2
-  exit 1
-fi
-cat .claude-audit/current/phase-06-asvs-*.jsonl \
-  > .claude-audit/current/phase-06-asvs.jsonl
-```
-
-The `ls | wc -l` count is robust under both `nullglob` ON and OFF
-(unlike a `set -- glob` test). Run via the Bash tool — do NOT re-write
-the rows by reading them into context. Both the per-category files and
-the concatenated aggregate are required outputs (see `manifest.yaml`).
-
-Row shape (one JSON object per line):
-```json
-{"asvs_id":"V6.2.1","status":"PASS|FAIL|N/A","file":"...","line":0,"message":"...","severity":"..."}
-```
-
-Compute coverage percentage for the report at the end.
+One agent walks `lib/asvs-l2.md`, all 14 chapters, and writes one row per
+requirement to `phase-06-asvs.jsonl` with `asvs_id`, `status` (PASS, FAIL, N/A,
+UNKNOWN) and `evidence`. PASS needs a file and line. UNKNOWN is an honest answer
+for anything the code does not show; do not turn it into PASS. A FAIL that no
+reviewer has filed becomes a finding only if it passes the brief's test: actor X
+does Y to gain Z.
 
 ## 6.10 — API Top 10 (2023) mechanical mapping
 

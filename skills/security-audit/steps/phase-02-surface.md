@@ -9,7 +9,11 @@
 - `.claude-audit/current/phase-02-collections.json` (collection row-scoping inventory — §2.12; ALWAYS written, empty `collections: []` if none)
 - `.claude-audit/current/phase-02.done`
 
-⛔ **DO NOT advance to Phase 3** until all four artifacts exist AND the Verify block at the bottom prints `phase-02 verified`.
+⛔ **You write `phase-02-surface.json` only.** Do not inventory 2.11 and 2.12 yourself:
+`lib/inventory.py split` extracts the candidates, the plan's `inventory` agents judge
+them by the rules in those sections, and `lib/inventory.py join` writes the other
+files and `phase-02.done`. Go on to Phase 3 once the surface file exists, and run the
+Verify block at the bottom after `join`.
 
 📖 Phase 5's auth + IDOR categories and Phase 6's API Top 10 mapping both read `phase-02-surface.json`. A skipped surface row is a missed auth check.
 
@@ -29,9 +33,10 @@ the ground truth that Phases 3-7 cross-reference.
 **Output.** `.claude-audit/current/phase-02-surface.json` conforming to
 `lib/surface-schema.json`, plus the saga marker `phase-02.done`.
 
-**Execution model.** One sub-agent **per partition** using the shared
-template at `templates/subagent-prompt.md`. The orchestrator caps
-concurrency at 8 in-flight sub-agents. Inventory-only partitions still get
+**Execution model.** Up to about 150 routes, or when the framework can list them
+(a route table, an OpenAPI file, file-based routing), write a short script and do
+it yourself. Beyond that, one sub-agent **per partition**, with a mid-size model
+and at most 8 in flight, given §2.2 to 2.8 of this file as its instructions. Inventory-only partitions still get
 enumerated (Phase 5 will skip them, but Phase 2 runs for all).
 
 **Principle.** Do **not** sample. Enumerate exhaustively. A missed surface
@@ -41,10 +46,7 @@ is a missed finding in every downstream phase.
 
 ## 2.1 — Per-Partition Sub-Agent
 
-Invoke with the template. Fill `{{extra-inputs}}` to empty. Fill
-`{{phase-specific-method-body}}` with the body of §2.2-2.5 below.
-
-Return shape (per template): the count of surfaces written, the by-category
+Return shape: the count of surfaces written, the by-category
 breakdown, and the artifact path.
 
 ## 2.2 — Detect frameworks in scope
@@ -414,40 +416,14 @@ Write `phase-02-collections.json` (schema
 written — `{"collections": [], "dismissed": []}` if the partition has no list
 endpoints. Validate against the schema before proceeding.
 
-## 2.13 — Evidence-based partition promotion (v2.5)
+## 2.13 — Promotion on evidence, with `top_n` only
 
-Phase 1 ranked partitions on *a-priori* signals (exposure, sensitivity, age)
-because Phase 2 had not run yet. Phase 2 now holds *evidence*. Use it.
-
-After the surface, sink, and collection inventories are written, scan every
-partition currently marked `depth: "inventory-only"`. **Promote it to
-`depth: "full"`** if any of its surfaces carries:
-
-- `RETURNS_OTHER_PRINCIPALS_ROWS`, or
-- `PERMISSION_DECORATION`, or
-- `NO_AUTH_WRITE`, or
-- `NO_AUTH_READ_SENSITIVE`, or
-- `ADMIN_NO_ROLE`,
-
-or if it contains any `collections[]` row with `row_scope ∈ {unscoped, unknown}`
-on a non-allowlisted entity.
-
-Rewrite `partitions.json` with the promoted depths, and record each promotion:
-
-```json
-{ "promotions": [
-    { "partition": "server-api-content", "from": "inventory-only",
-      "to": "full", "reason": "RETURNS_OTHER_PRINCIPALS_ROWS on app:http:0001",
-      "evidence": "server/api/content/tree.get.ts:231" } ] }
-```
-
-**Why.** The partition holding the missed defect ranked #9 against a default
-`top_n: 8`. It received a deep dive in that run *only* because a human promoted
-it by hand on external-reachability grounds. A budget cut that lands on a
-partition full of unscoped collection handlers is not a budget decision, it is a
-coin flip — and one that had a 92-day cost. Promotion is uncapped by `top_n`:
-evidence outranks the budget. Report the promotions to the user so the extra
-runtime is explained rather than mysterious.
+When the user limited the specialists with `top_n`, look at the surface rows of every
+partition marked `"inventory-only"`. Set it to `"full"` if a row carries
+`RETURNS_OTHER_PRINCIPALS_ROWS`, `PERMISSION_DECORATION`, `NO_AUTH_WRITE`,
+`NO_AUTH_READ_SENSITIVE` or `ADMIN_NO_ROLE`, note it under `promotions` in
+`partitions.json`, and tell the user. Evidence outranks the budget: a partition ranked
+#9 against a limit of 8 once held a critical flaw.
 
 ---
 

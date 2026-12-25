@@ -3,8 +3,8 @@
 # /security-audit inside an ephemeral OCI container.
 #
 # SCOPE (read this before trusting the container):
-#   - INSIDE the container: the six scanner binaries (semgrep,
-#     osv-scanner, gitleaks, trufflehog, trivy, hadolint), Python
+#   - INSIDE the container: the scanner binaries (semgrep,
+#     osv-scanner, gitleaks, trivy, zizmor), Python
 #     jsonschema for validators, and the skill's instruction files
 #     (read-only copy for reference).
 #   - OUTSIDE the container (on the host): Claude Code, the skill's
@@ -30,13 +30,10 @@
 
 set -eu
 
-# Image tag is floating (`latest`) so it tracks the user's local
-# rebuild rather than a pinned release. The skill's VERSION lives in
-# skills/security-audit/VERSION; the image tag is a separate concern
-# (the user might rebuild after a wrapper-only fix without bumping
-# the skill version, or vice versa). --image overrides for users who
-# want explicit version-tracked tags.
-IMAGE_DEFAULT="localhost/claude-security-audit:latest"
+# The tag is the skill's version, so that an upgrade builds a new image with the
+# scanner versions and permissions this wrapper expects. --image overrides it.
+VERSION_FILE="$(cd "$(dirname "$0")/.." && pwd)/skills/security-audit/VERSION"
+IMAGE_DEFAULT="localhost/claude-security-audit:$(tr -d '[:space:]' < "$VERSION_FILE" 2>/dev/null || echo latest)"
 IMAGE="$IMAGE_DEFAULT"
 BUILD=0
 
@@ -160,16 +157,18 @@ case "$CMD" in
           SAST_CFG="--config ${AUDIT_SAST_RULES}"
           RULES_MOUNT="-v ${AUDIT_SAST_RULES}:${AUDIT_SAST_RULES}:ro,Z"
         else
-          SAST_CFG="--config p/security-audit --config p/owasp-top-ten"
+          SAST_CFG="--config p/security-audit --config p/owasp-top-ten --config p/jwt"
         fi
         INNER="semgrep scan ${SAST_CFG} --sarif -o /target/.claude-audit/current/phase-04-scanners/semgrep.sarif --metrics=off --timeout 600$EXTRA_JOINED /target" ;;
       osv-scanner) INNER="osv-scanner scan --recursive --format sarif --output /target/.claude-audit/current/phase-04-scanners/osv.sarif$EXTRA_JOINED /target" ;;
-      gitleaks)   INNER="gitleaks detect --no-git --source /target --report-format sarif --report-path /target/.claude-audit/current/phase-04-scanners/gitleaks.sarif$EXTRA_JOINED" ;;
-      trufflehog) INNER="trufflehog git file:///target --json --results=verified$EXTRA_JOINED > /target/.claude-audit/current/phase-04-scanners/trufflehog.jsonl" ;;
-      trivy)      INNER="trivy fs --scanners vuln,secret,misconfig --format sarif --output /target/.claude-audit/current/phase-04-scanners/trivy.sarif$EXTRA_JOINED /target" ;;
+      gitleaks)   INNER="gitleaks detect --no-git --source /target --exit-code 0 --report-format sarif --report-path /target/.claude-audit/current/phase-04-scanners/gitleaks.sarif$EXTRA_JOINED" ;;
+      gitleaks-history) INNER="GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=/target gitleaks git /target --exit-code 0 --report-format sarif --report-path /target/.claude-audit/current/phase-04-scanners/gitleaks-history.sarif$EXTRA_JOINED" ;;
+      zizmor)     INNER="zizmor --offline --no-progress --min-severity medium --min-confidence medium --format sarif$EXTRA_JOINED /target > /target/.claude-audit/current/phase-04-scanners/zizmor.sarif" ;;
+      trufflehog) INNER="trufflehog --no-update git file:///target --json --results=verified$EXTRA_JOINED > /target/.claude-audit/current/phase-04-scanners/trufflehog.jsonl" ;;
+      trivy)      INNER="trivy fs --config /dev/null --scanners misconfig --format sarif --output /target/.claude-audit/current/phase-04-scanners/trivy.sarif$EXTRA_JOINED /target" ;;
       hadolint)   INNER="find /target -name Dockerfile -not -path '*/node_modules/*' | xargs -I {} hadolint --format sarif$EXTRA_JOINED {}" ;;
       "")
-        echo "ERROR: 'scan' needs a scanner name: semgrep | osv-scanner | gitleaks | trufflehog | trivy | hadolint" >&2
+        echo "ERROR: 'scan' needs a scanner name: semgrep | osv-scanner | gitleaks | gitleaks-history | trivy | zizmor | trufflehog | hadolint" >&2
         exit 1 ;;
       *)
         echo "ERROR: unknown scanner '$SCANNER'" >&2
@@ -188,16 +187,31 @@ echo
 
 mkdir -p "$ARTIFACT_DIR/current/phase-04-scanners"
 
+# The scanners must write as the owner of .claude-audit. Rootless runtimes map
+# the image's own user to an id that may not, so say who it is.
+WHO=""
+if [ "$(id -u)" -ne 0 ]; then
+  if [ "$(basename "$RUNTIME")" = "podman" ]; then
+    WHO="--userns=keep-id --user $(id -u):$(id -g)"
+  elif "$RUNTIME" info 2>/dev/null | grep -q '^ *rootless$'; then
+    WHO="--user 0:0"   # root in there is you out here, without any capability
+  else
+    WHO="--user $(id -u):$(id -g)"
+  fi
+fi
+
 "$RUNTIME" run \
   --rm \
   --security-opt=no-new-privileges \
   --cap-drop=ALL \
   --read-only \
   --tmpfs /tmp:rw,size=512m,mode=1777 \
-  --tmpfs /home/audit/.cache:rw,size=512m,mode=0700 \
+  --tmpfs /home/audit/.cache:rw,size=512m,mode=1777 \
+  --tmpfs /home/audit/.semgrep:rw,size=64m,mode=1777 \
   -v "$REPO_ROOT":/target:ro,Z \
   -v "$ARTIFACT_DIR":/target/.claude-audit:rw,Z \
   $RULES_MOUNT \
+  $WHO -e HOME=/home/audit \
   "$IMAGE" \
   /bin/bash -lc "$INNER"
 

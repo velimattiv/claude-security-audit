@@ -1,43 +1,59 @@
 # Phase 7 — Synthesis & Report
 
-## 🛑 MANDATORY EXECUTION RULES (READ FIRST)
+## Run it
 
-📋 **This phase MUST produce, on disk, before advancing:**
-- `.claude-audit/current/phase-07-report.md` (full structured human-readable report)
-- `.claude-audit/current/findings.sarif` (SARIF 2.1.0 — see ⚠ below for per-result requirements)
-- `.claude-audit/current/findings.cyclonedx.json` (SBOM, minimal skeleton if no scanner SBOM available)
-- `.claude-audit/current/phase-07-findings-computed.jsonl` (§7.15 — findings with `severity_computed` applied; AUTHORITATIVE input to the report and SARIF)
-- `.claude-audit/current/phase-07-governance.jsonl` (§7.15 — R4/L1-L3 governance findings; empty file if clean)
-- `.claude-audit/current/phase-07-severity-gate.json` (§7.15 — gate summary incl. `blocking`, read by Phase 8)
-- `.claude-audit/current/phase-07.done`
+```bash
+SKILL_DIR=$(cat .claude-audit/.skill-dir); [ -n "$SKILL_DIR" ] || { echo "ERROR: SKILL_DIR not resolved"; exit 1; }
+python3 "$SKILL_DIR/lib/merge-findings.py"     # exit 3: files to send back to their agent; then --final
+python3 "$SKILL_DIR/lib/finish-audit.py"
+```
 
-⚠ **EVERY `results[]` row in the synthetic `security-audit-skill` SARIF run MUST carry these properties:**
-- `properties.security-severity`: CVSS-style numeric string. CRITICAL→`"9.0"`, HIGH→`"7.0"`, MEDIUM→`"5.0"`, LOW→`"3.0"`, INFO→`"1.0"`. Required for the GitHub Security tab.
-- `properties.cwe`: the CWE id as a string (e.g. `"CWE-798"`). Required for fixture matching, baseline delta, and GitHub Security tab grouping. Look up the CWE in `lib/cwe-map.json`; if absent, use your best judgement and add an entry in a follow-up.
-- `properties.category` (recommended): one of `auth`, `idor`, `token_scope`, `collection_scope`, `mitm`, `crypto`, `secret_sprawl`, `deployment`, `injection`, `llm`, `supply_chain`, `agentic`, `config`.
+Between the two:
 
-Per-scanner SARIF runs are copied through verbatim **with one exception,
-and the exception is not optional**: they must already have been through
-`phase-04-scanners.md §4.4b`, which strips credential material at ingest.
-"Verbatim" here means *do not rewrite scanner findings to normalise their
-metadata* — scanner CWE lives in `tags[]` / `rule.properties.tags` / driver
-relationships per the scanner's own conventions (§7.8), and rewriting it loses
-information. It has never meant "copy raw secrets into the deliverable", though
-through v2.6.0 that is exactly what it caused. See §7.8.1 and §7.10.
+1. **Duplicates.** The sorting agent names repeats itself. Only when a pair it left
+   apart is clearly one: read `possible-duplicates.json`. Two rows are one finding when
+   the same fix closes both. Write `duplicates.json`:
+   `[{"keep": id, "drop": [ids], "why": "..."}]` and merge again. `keep` can be a
+   finding from the last audit that was filed again under another title. In the best
+   measured run half of all raw findings were duplicates.
+2. **Gaps.** Read `coverage-gaps.json`. Everything in it goes into the report.
+3. **`report-summary.md`.** Four to eight plain sentences that open the report:
+   how the project holds up, the one or two things to fix first and why, and what
+   nobody looked at. No counts: the script adds them.
 
-⛔ **DO NOT emit the human report without also emitting findings.sarif with CWE-per-result.** The report is the cover page; SARIF is the machine-readable deliverable. Producing only the report is a regression to v1 and breaks every downstream integration (delta mode, GitHub Security tab upload, CI gating on CRITICAL counts, fixture-based E2E validation).
+`finish-audit.py` rates (§7.15), writes the report, `findings.json` and
+`findings.sarif`, runs the credential gate (§7.10), copies the results to
+`<output_dir>` and saves the baseline (Phase 8). Do not write any of these by
+hand, and do not edit them afterwards: change the input and run it again.
+
+**Differences from the text below, which describes the rules the scripts follow:**
+
+- `findings.sarif` holds checked findings, and any rated high or critical, one run, no scanner runs
+  (§7.8 described a copy of everything, which flooded one project's GitHub list
+  with thousands of alerts).
+- No SBOM, CVSS, EPSS or KEV step unless the user asks (`--with sbom,grype`).
+- **The report starts with root causes** (`root-causes.json`), not single findings. The
+  rating an agent gave a root cause, with its combinations in view, is the upper limit
+  for the findings under it. The attack-path rules below can raise a finding up to that
+  limit, or freely when no agent weighed its root cause. In a measured run they had made
+  a login timing difference critical.
+- The report has its own shorter structure. `lib/report-template.md` keeps the
+  reasons behind it: never mix evidence classes in one band, never drop a gap.
+- Fingerprints are derived from the flagged line's text instead of its number.
+
+⛔ **Never lower or drop a serious finding without a recorded reason,** never
+suppress the credential gate, and never call something fixed because no agent
+mentioned it.
 
 ---
 
 **Goal.** Collect every finding from Phases 1-6, deduplicate, cross-
-reference sources, assign final severity, identify skill-unique findings,
-and emit three consumable artifacts: a human Markdown report, a
-consolidated SARIF 2.1.0 document, and a CycloneDX SBOM.
+reference sources, assign final severity, and emit a Markdown report, a fix list
+and a SARIF 2.1.0 file.
 
 **Inputs.**
 - `phase-04-scanners/*.slim.json` (all scanner output)
-- `phase-04-scanners/security-review-*.md`
-- `phase-04-scanners/adversarial-*.md`
+- `scanner-findings.jsonl`, `groups-*.json`, `verdicts-*.json`, `phase-05-known-*.json`
 - `phase-05-*.jsonl` (all deep-dive category findings)
 - `phase-06-config.json`, `phase-06-asvs.jsonl`, etc.
 - `phase-06-egress.jsonl` (Authorized-Egress reconciliation findings, §6.19)
@@ -48,14 +64,10 @@ consolidated SARIF 2.1.0 document, and a CycloneDX SBOM.
 
 **Outputs.**
 - `.claude-audit/current/phase-07-report.md` — the full, structured report.
-- `.claude-audit/current/findings.sarif` — SARIF 2.1.0 consolidated.
-- `.claude-audit/current/findings.cyclonedx.json` — SBOM (from trivy
-  output if present; otherwise produced by syft if installed).
-- Deliverable copies under the resolved `<output_dir>` (default
-  `docs/security-audit-output/`, see [../lib/output-routing.md](../lib/output-routing.md)):
-  `<output_dir>/security-audit-report.md`, `<output_dir>/findings.sarif`,
-  `<output_dir>/findings.cyclonedx.json`. Copy AFTER the blackboard files
-  above exist (blackboard-first).
+- `.claude-audit/current/findings.json` — the fix list.
+- `.claude-audit/current/findings.sarif` — SARIF 2.1.0: checked findings, and any rated high or critical.
+- Copies of these under `<output_dir>`
+  (see [../lib/output-routing.md](../lib/output-routing.md)).
 - `.claude-audit/current/phase-07.done`
 
 **Execution.** Single orchestrator pass. No sub-agent fan-out (synthesis
@@ -1162,49 +1174,18 @@ the assertion suite via the same multi-source extraction logic that
 
 Validate with `jq -e .runs .` before write.
 
-## 7.9 — Emit `findings.cyclonedx.json`
+## 7.9 — SBOM (only with `--with sbom`)
 
-If trivy produced `phase-04-scanners/sbom.cyclonedx.json`, copy and
-annotate with findings (`vulnerabilities[]` list pointing to
-`findings.sarif` entries).
-
-If no SBOM is available, emit a minimal CycloneDX skeleton with the
-detected languages / frameworks from Phase 0 and note "SBOM
-incomplete — install trivy or syft for full coverage".
+`run-scanners.py --with sbom` writes `findings.cyclonedx.json`, and
+`finish-audit.py` copies it to the output directory. Nothing to do here.
 
 ## 7.10 — Save user-facing deliverables
 
-Resolve `<output_dir>` per [../lib/output-routing.md](../lib/output-routing.md)
-(already resolved + persisted in `.claude-audit/config.json` during preflight;
-read it from there, default `docs/security-audit-output/`). Then, AFTER the
-blackboard files exist:
-
-⛔ **Gate first. Every `cp` in this section is downstream of it.**
-
-```bash
-OUT=$(jq -r '.output_dir // "docs/security-audit-output"' .claude-audit/config.json 2>/dev/null || echo docs/security-audit-output)
-SKILL_DIR=$(cat .claude-audit/.skill-dir)
-[ -n "$SKILL_DIR" ] || { echo "ERROR: SKILL_DIR not resolved"; exit 1; }
-
-# Fail-closed credential gate. Exit 3 means it scrubbed something -> §7.10a.
-python3 "$SKILL_DIR/lib/verify-deliverable.py" --redact \
-    --json-report .claude-audit/current/deliverable-gate.json \
-    .claude-audit/current/phase-07-report.md \
-    .claude-audit/current/findings.sarif \
-    .claude-audit/current/findings.cyclonedx.json
-GATE_RC=$?
-[ "$GATE_RC" -eq 2 ] && { echo "FATAL: deliverable gate could not run" >&2; exit 1; }
-# RC 3 obliges §7.10a. Leaving that obligation to prose would be a control with
-# no enforcer, which is this skill's own flagship defect class. The marker makes
-# it a checkable artifact: §7.12 refuses to write phase-07.done while it exists
-# without a matching skill_self_leak finding.
-[ "$GATE_RC" -eq 3 ] && touch .claude-audit/current/phase-07-gate-fired.marker
-
-mkdir -p "$OUT"
-cp .claude-audit/current/phase-07-report.md      "$OUT/security-audit-report.md"
-cp .claude-audit/current/findings.sarif          "$OUT/findings.sarif"
-cp .claude-audit/current/findings.cyclonedx.json "$OUT/findings.cyclonedx.json"
-```
+`finish-audit.py` does this. Do not copy files to `<output_dir>` by hand: the copy
+would skip the credential gate (`lib/verify-deliverable.py`). The script runs the
+gate first, writes `.claude-audit/current/deliverable-gate.json`, and leaves
+`.claude-audit/current/phase-07-gate-fired.marker` while a hit is not yet in the
+report. `phase-07.done` is not written while that marker stands.
 
 The gate scrubs the blackboard copies **before** the `cp`, so the blackboard and
 the deliverable stay byte-identical. A gate that only cleaned the deliverable
@@ -1214,7 +1195,7 @@ would leave the raw value in `.claude-audit/current/` and then in
 Echo `$OUT/security-audit-report.md` to the user. (The pruned baseline is
 copied to `$OUT/` by Phase 8, behind the same gate.)
 
-## 7.10a — When the gate fires (`GATE_RC == 3`)
+## 7.10a — When the gate fires
 
 The gate firing means credential material reached the deliverable stage. The
 Phase 4 ingest strip is structural and covers scanner output completely, so a
@@ -1223,62 +1204,23 @@ analyst wrote.** `cat-06-secret-sprawl.md` sends a sub-agent looking for literal
 credentials, and a finding that quotes the value it found puts that value into
 a tracked markdown file.
 
-When `GATE_RC == 3`, Phase 7 MUST:
+When it fires, `finish-audit.py` scrubs the value, adds **one CRITICAL finding**
+(CWE-532, `skill_self_leak: "true"`) that says this is a defect in the audit tool
+and not in the audited code, writes the report again and checks it again. If the
+value comes back, nothing is published.
 
-1. Read `.claude-audit/current/deliverable-gate.json` (it holds detector names,
-   file, line, fingerprint and length — never the value).
-2. Emit **one CRITICAL finding** into the report, before the severity counts:
-   - `category: secret_sprawl`, CWE-532, `skill_self_leak: "true"` on the
-     finding (carried to the SARIF result as `properties.skill_self_leak`)
-   - `evidence_class: external_scanner`, `confidence: CONFIRMED`
-   - Title: *"The audit's own pipeline carried credential material into a
-     deliverable (skill defect)"*
-   - Body must state plainly that **this is a defect in the audit tool, not a
-     finding about the audited code**, name the detectors that fired, and give
-     the same rotate-then-purge fix as `phase-04-scanners.md §4.4c`.
-3. Say it in the §7.11 summary to the user — not only in the report body.
-4. Clear the marker only once the finding exists:
-
-   ```bash
-   grep -q '"skill_self_leak"[[:space:]]*:[[:space:]]*"true"' \
-       .claude-audit/current/phase-07-findings-computed.jsonl \
-     && rm -f .claude-audit/current/phase-07-gate-fired.marker \
-     || { echo "FATAL: gate fired but no skill_self_leak finding was emitted" >&2; exit 1; }
-   ```
-
-   A leftover `phase-07-gate-fired.marker` at the phase-completion check
-   (`workflow.md §3`) is a hard stop. The obligation is mechanical, not
-   narrative.
+**Yours to do:** tell the user, and not only in the report, which credential to
+rotate. `deliverable-gate.json` names detector, file, line and length, never the
+value.
 
 ⛔ **Never suppress the gate, never `|| true` it, and never treat a fired gate
 as a finding about the user's repository.** It is this skill's own bug, and the
 audit that silently cleans up after itself is the audit that shipped this
 defect for four minor versions.
 
-## 7.11 — Report summary to user
+## 7.11 — Tell the user
 
-> Security audit complete.
->
-> - **Total findings:** <N> (<C> CRITICAL, <H> HIGH, <M> MEDIUM, <L> LOW, <I> INFO)
-> - **Evidence mix:** <J> agent judgement, <S> external scanner, <G> governance
->   — plus <A> heuristic-inventory **leads** (not findings, §7.2b)
-> - **Partitions audited:** <N> at full depth, <K> inventory-only
-> - **Confidence mix:** <X> CONFIRMED, <Y> LIKELY, <Z> POSSIBLE
->   (`confidence` is not provenance and not a reading order — that is the
->   evidence mix above)
-> - **Unique-to-skill findings:** <U>
-> - **Report:** `<output_dir>/security-audit-report.md`
-> - **SARIF:** `<output_dir>/findings.sarif` (also in
->   `.claude-audit/current/findings.sarif`; upload to GitHub Security tab via
->   `gh security-advisory` or CI integration)
->
-> **Next steps:**
-> 1. "fix finding <id>" — fix a specific finding
-> 2. "fix all CRITICAL and HIGH findings" — batch remediation
-> 3. "create a GitHub issue for this report" — file triage ticket
->
-> Re-run `/security-audit mode: delta` after fixes to verify remediation
-> in sub-minute runtime.
+As `workflow.md §8` says, including its closing question.
 
 ## 7.12 — Edge cases
 
@@ -1297,7 +1239,7 @@ defect for four minor versions.
 Before declaring this phase complete and proceeding, run:
 
 ```bash
-test -f .claude-audit/current/findings.sarif # (plus phase-07-report.md, findings.cyclonedx.json) \
+test -f .claude-audit/current/findings.sarif \
   && test -f .claude-audit/current/phase-07.done \
   && echo "phase-07 verified" \
   || { echo "phase-07 INCOMPLETE — re-write artifact + .done marker before proceeding" >&2; exit 1; }

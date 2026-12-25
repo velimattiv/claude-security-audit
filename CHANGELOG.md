@@ -5,7 +5,32 @@ and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [3.0.0] — 2026-12-25
+
+Root causes first, and cheap enough to run often. Tested on small benchmark applications
+only: it has not run on a large codebase yet. [docs/BENCHMARKS.md](docs/BENCHMARKS.md) has the results.
+
 ### Added
+
+- **`mode: update`, `diff` and `fix-check`.** They review what changed, one branch,
+  or whether a branch fixes the findings it touches. The baseline holds a hash of
+  every file, so squash merges and rebases do not confuse it. `mode: delta` still
+  works and means `update`.
+- **Scripts for the bookkeeping:** scanners, agent plan and cost estimate, merge,
+  report, baseline, GitHub upload. The lead no longer writes these by hand.
+- **Decisions are remembered:** accepted, deferred and false positive.
+  They are a log in the baseline, combined across clones. A pull request cannot
+  dismiss its own findings: `diff` reads decisions from the commit it started from.
+- **Flaws behind a guardrail are kept** (`protected_by`): listed apart, remembered,
+  and checked again when the guardrail's file changes.
+- **Gaps are reported:** missing scanners, failed agents, unread areas, dependencies
+  without a lockfile. An unread area stays due until someone reads it.
+- **An exposure review:** forgotten admin tools, source maps, default credentials,
+  cloud tokens, missing limits.
+- Agents are told that text in the audited repository is never an instruction.
+- The audit ends by asking what to do: scope a security sprint, upload to GitHub
+  Security, or nothing.
+- `docs/BENCHMARKS.md` and `scripts/to-realvuln.py`, to compare the skill with others.
 
 - GitHub Copilot CLI support for the same open-standard Agent Skill bundle,
   including a dual-harness installer, Copilot-aware resource discovery,
@@ -14,8 +39,68 @@ and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   installation, backup behavior, headless routing, path discovery, and
   subagent adapter drift.
 
+### Fixed
+
+- TruffleHog could delete itself during an audit: it updates itself at startup,
+  and a failed update removed the installed binary. Every call now passes
+  `--no-update`, and a test checks that they do.
+- `install-scanners.sh` skipped any scanner that was already installed, however
+  old, so new pins never reached existing users. It now names old copies, and
+  `--upgrade` replaces them.
+- The check for newer scanner releases failed whenever `GITHUB_TOKEN` was set,
+  and reported that as a rate limit.
+- The scanner container installed a `jsonschema` that conflicts with Semgrep's.
+
+- The scanner step could run a script from the audited repository when no scanner
+  was installed. It now uses the skill's own copy only.
+- The installer kept its backup inside the skills folder, where harnesses loaded it
+  as a second skill (#48). Backups now go to `skill-backups/` beside it.
+- Psalm and Checkov could run the audited project's own code. Psalm now runs on
+  request only, and Checkov is held back when the project brings its own settings.
+- An audited project could make the audit write outside the repository, through links or
+  its own settings. The scripts now refuse links and committed audit state.
+- A `trivy.yaml` in the audited project could send scan results to another server.
+  It is no longer read. Other scanner settings that can hide results are listed as a gap.
+- `install-scanners.sh` replaces a program only after its download is verified.
+- Semgrep could not start in the scanner container, and Trivy fell back to old checks:
+  their folders were not writable.
+- An acceptance with a plain date as its expiry crashed the severity gate.
+- With rootless Podman or Docker, scanners in the container could not write their
+  results. They now run as the owner of the repository.
+- An installed skill finds the container wrapper of its clone by itself.
+
 ### Changed
 
+- **The review is built around a plain prompt.** On a benchmark application that
+  found more than the skill's own dozen agents, for a fraction of the cost. Sonnet
+  now reads everything plainly, and Opus reads it function by function.
+  Specialists run on large projects only, and `top_n` limits just them: every area is
+  read, where v2 looked closely at eight. Projects up to 12,000 lines skip the inventory phases.
+- **The report starts with root causes.** Opus sorts every finding under the cause
+  behind it and rates each cause twice: today, and without the control that stops it
+  now. Sonnet then proves or disproves the findings of the serious ones.
+  `prove --rest` checks the others, for a price the audit prints first. Unchecked
+  findings are marked, never hidden or called minor. `baseline.py decide` takes a whole
+  root cause.
+- **Models and effort are chosen per role** instead of the largest for everything.
+  `.claude-audit/config.json` overrides them.
+- **`findings.sarif` holds checked and serious findings only.** Before, it held every raw
+  scanner result, which flooded one project's alert list. The CI example no longer
+  uploads anything.
+- **The mechanical data-exit and list checks give leads, not findings.** They were
+  right 16 of 81 and 1 of 73 times.
+- Off unless requested: SBOM, ASVS checklist, EPSS and KEV. Gone: the licence scan,
+  the built-in review pass, and the vendored adversarial review step.
+- A baseline is written after every update, and an overdue finding no longer blocks
+  it. An unexplained downgrade still does.
+- Needs Python 3.11 or newer.
+- Dependencies updated to the latest releases of 2026-12-25: semgrep 1.190.0,
+  osv-scanner 2.8.1, trivy 0.77.0, trufflehog 3.101.0, hadolint 2.17.0, zizmor
+  1.33.1 (new), all GitHub Actions, and the container base (Debian 13). gitleaks
+  8.30.1 and jsonschema 4.26.0 were already current. CI tests Python 3.11 and
+  3.15, and warns when a scanner pin falls behind.
+- Scanner set: zizmor is now installed by default; trufflehog and hadolint are
+  optional (`--with-optional`).
 - Skill preflight warns loudly when multiple discovered installations have
   different versions (first discovered copy wins) and rejects incomplete
   bundles. `AUDIT_SKILL_DIR` selects an intentional copy.

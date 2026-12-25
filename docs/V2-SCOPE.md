@@ -157,7 +157,7 @@ cross-referencing.
 | **semgrep** | SAST polyglot | `pip install semgrep` | `semgrep scan --config auto --sarif -o semgrep.sarif` |
 | **osv-scanner** | SCA all ecosystems | Go binary | `osv-scanner scan source --recursive --format=sarif --output=osv.sarif $PWD` |
 | **gitleaks** | Secrets (working tree + history) | `brew install gitleaks` | `gitleaks git . --report-format sarif --report-path gitleaks.sarif` |
-| **trufflehog** | Verified-secret sweep | install.sh | `trufflehog git file://. --json --only-verified` |
+| **trufflehog** | Verified-secret sweep | install.sh | `trufflehog --no-update git file://. --json --only-verified` |
 | **trivy** | IaC + Dockerfile + vuln + SBOM | install.sh | `trivy fs --scanners vuln,secret,misconfig,license --format=sarif -o trivy.sarif .` + `trivy config -f sarif -o trivy-iac.sarif .` |
 | **hadolint** | Dockerfile linting | binary | `hadolint --format sarif Dockerfile` |
 

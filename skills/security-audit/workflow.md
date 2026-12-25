@@ -1,4 +1,4 @@
-# /security-audit — Orchestrator Workflow (v2)
+# /security-audit — Orchestrator Workflow (v3)
 
 **Your role.** You are the orchestrator for a comprehensive, multi-phase
 security audit. You are a senior application security engineer running a
@@ -9,8 +9,11 @@ inventory-driven, and you enumerate exhaustively rather than sample.
 context. Every phase writes its output to `.claude-audit/current/` so you stay
 lean and sub-agents have a stable contract to read from.
 
-**Authoritative spec.** `docs/V2-SCOPE.md` in the skill repo (check it in at
-every commit). This workflow implements it.
+**Scripts do the bookkeeping, you do the judging.** Planning agents, running
+scanners, joining results, comparing with the last audit, reporting and saving
+the baseline are scripts in `lib/`. Do not redo their work by hand and do not
+write replacements. Your work is what they cannot do: understand the project,
+aim the reviewers, judge scanner hits, close gaps, and explain the result.
 
 ---
 
@@ -27,15 +30,15 @@ When they disagree, fix the discrepancy; do not silently pick one.
 
 A `/security-audit` run is **only valid** when it produces, on disk, all of:
 
-- `.claude-audit/current/phase-00-profile.json` … `phase-08-baseline.json` (at minimum the phases your mode runs)
+- the artifacts of every phase your mode runs (`manifest.yaml` lists them)
 - `.claude-audit/current/phase-NN.done` markers for every completed phase
 - `.claude-audit/current/findings.sarif` (SARIF 2.1.0)
-- `.claude-audit/current/findings.cyclonedx.json`
+- `.claude-audit/current/findings.json` (the fix list)
 - `<output_dir>/security-audit-report.md` (default `docs/security-audit-output/`; the human report — but NEVER as the only output). See [lib/output-routing.md](lib/output-routing.md).
 
 **Producing only the human report is INVALID.** You will be tempted to
 short-circuit when you see Juice Shop / a small repo / a tight time
-budget — *do not*. The blackboard artifacts are how delta mode, SARIF
+budget — *do not*. The blackboard artifacts are how updates, SARIF
 upload, baseline diffing, and PR-gating CI integrations actually work.
 A report with no artifacts is a regression to v1.
 
@@ -49,6 +52,7 @@ write them.
 
 ```bash
 set -e
+[ ! -L .claude-audit ] || { echo "ERROR: .claude-audit is a link; look at where it points" >&2; exit 1; }
 mkdir -p .claude-audit/current/phase-04-scanners .claude-audit/cache .claude-audit/history
 SKILL_DIR=""
 SKILL_VERSION=""
@@ -105,9 +109,8 @@ harnesses: `$HOME/.claude/skills/security-audit`,
 `$HOME/.agents/skills/security-audit`, `.claude/skills/security-audit`,
 `.github/skills/security-audit`, `.agents/skills/security-audit`, then the
 in-repo development path. `AUDIT_SKILL_DIR` overrides discovery when an
-operator intentionally keeps multiple versions installed. Without that
-override, discovering different versions is a hard error rather than silently
-running workflow resources from a stale copy. We use `cd && pwd -P` instead of
+operator intentionally keeps multiple versions installed. Without it, the first
+match wins and different versions produce a warning: pass that on to the user. We use `cd && pwd -P` instead of
 `realpath` because it is portable across distros without coreutils.
 
 The resolved path is written as a single bare path to
@@ -134,12 +137,7 @@ Do NOT `source` or `.` the file — it is data, not shell code. Reading
 it with `cat` cannot trigger code execution if the file is later
 tampered with.
 
-**Substituting `$SKILL_DIR` into sub-agent prompts.** When invoking the active
-harness's sub-agent primitive with a prompt rendered from
-`templates/subagent-prompt.md`, substitute `{{skill_dir}}` with the *literal
-absolute path* you just resolved (not the string `$SKILL_DIR`). The
-sub-agent's prompt should contain the actual path so its own Bash invocations
-work without re-discovery.
+**Agent prompts** already hold the absolute path: `plan-agents.py` writes it in.
 
 After this command succeeds, you may proceed to the rest of this file.
 
@@ -151,13 +149,16 @@ The user may pass arguments after `/security-audit`:
 
 | Form | Meaning |
 |---|---|
-| `/security-audit` | Full audit, default mode. |
-| `/security-audit mode: delta` | Delta mode — requires a prior baseline (resolved per [lib/output-routing.md](lib/output-routing.md): default `docs/security-audit-output/security-audit-baseline.json`, legacy `docs/security-audit-baseline.json`). |
-| `/security-audit scope: "services/api"` | Scope all phases to the path prefix. |
-| `/security-audit categories: "crypto,mitm,secret_sprawl"` | Run only the named deep-dive categories. |
-| `/security-audit mode: report` | Re-emit the report from existing `.claude-audit/current/` artifacts. |
-| `/security-audit top_n: 12` | Override the top-N partitions that get full-depth deep dives (default: 8). |
-| `/security-audit output: reports/sec` | Where to write deliverables (report, SARIF, SBOM, pruned baseline). Default `docs/security-audit-output/`. See [lib/output-routing.md](lib/output-routing.md). |
+| `/security-audit` | Full audit. With a baseline present, say so and suggest `mode: update`, which is far cheaper. |
+| `/security-audit mode: update` | Review what changed since the last audit, and recheck its open findings there. `mode: delta` is the old name for this. |
+| `/security-audit mode: diff base: origin/main` | Review one branch or pull request. Changes no baseline. |
+| `/security-audit mode: fix-check base: origin/main` | Did this branch really fix the known findings it touches? |
+| `/security-audit scope: "services/api"` | Full audit of one path. Saves no baseline. |
+| `/security-audit categories: "crypto,mitm,secret_sprawl"` | Only the named categories. Saves no baseline. |
+| `/security-audit asvs: yes` | Also fill in the OWASP ASVS Level 2 checklist. |
+| `/security-audit mode: report` | Write the report again from the existing artifacts. |
+| `/security-audit top_n: 12` | How many areas get full depth by specialists (default all). Everything is read either way. |
+| `/security-audit output: reports/sec` | Where to write the results. Default `docs/security-audit-output/`. See [lib/output-routing.md](lib/output-routing.md). |
 
 Canonical form is `key: value` separated by spaces. If the user's phrasing is
 ambiguous, ask once for clarification before starting — do not guess.
@@ -168,17 +169,19 @@ At preflight, parse each `key: value` pair into an invocation dict:
 
 ```python
 invocation = {
-  "mode":      "full",     # full|delta|scoped|focused|report
+  "mode":      "full",     # full|update|diff|fix-check|report ("delta" means update)
+  "base":      None,       # git ref; needed for diff and fix-check
   "scope":     None,       # string | None
   "categories": None,      # list[str] | None
-  "top_n":     8,          # int; override for partition deep-dive cap
+  "top_n":     None,       # int | None; how many areas get specialists, None = all
+  "output":    None,       # str | None; see §3.5
+  "asvs":      False,      # True for a row per ASVS requirement
 }
 ```
 
 Unknown keys → warn and stop (do not silently ignore). The parsed
 `top_n` is passed to `steps/phase-01-partition.md §1.4`. The parsed
-`categories` list is passed to `steps/phase-05-deepdives.md §5.2` to
-gate the fan-out.
+`categories` list is passed to `lib/plan-agents.py plan`.
 
 ### Category-name aliases
 
@@ -236,19 +239,18 @@ Before any phase runs:
    ```
    .claude-audit/
      current/            # this run's in-progress artifacts
-     baseline.json       # full baseline (delta-mode input)
+     baseline.json       # full baseline (input of the next update)
      ignore.txt          # ignore patterns (generated Phase 0)
      cache/              # cross-phase caches (keystone files, handler hashes)
      history/<ts>/       # prior runs archived here on new-run rotation
      audit.log           # orchestrator log (append-only)
    ```
    If `current/` already exists and is non-empty, rotate it to
-   `history/<ISO-8601-timestamp>/` first.
-3. **Preflight scanners (Phase 4 prerequisite).** Probe for the required
-   binaries (`semgrep osv-scanner gitleaks trufflehog trivy hadolint`) via
-   `which`. For any missing tool, print a one-line warning naming the tool and
-   the install hint (`scripts/install-scanners.sh`), then **continue in
-   degraded mode**. Never hard-fail preflight.
+   `history/<ISO-8601-timestamp>/` first. Not in `mode: report`: it works on what is
+   there, so skip this and the snapshot.
+3. **Snapshot.** Record what every file looked like when the audit began, so a
+   file edited while agents read it counts as changed next time:
+   `python3 "$SKILL_DIR/lib/baseline.py" snapshot`
 4. **Gitignore hygiene.** If `.claude-audit/` is not in the user's
    `.gitignore`, append it and commit a message to the user reporting the
    addition. This covers the blackboard only — `<output_dir>` is not resolved
@@ -264,37 +266,24 @@ Before any phase runs:
 | 2 | Attack Surface Inventory | `steps/phase-02-surface.md` | `phase-02-surface.json`, `phase-02-sinks.json`, `phase-02-credentials.json`, `phase-02-collections.json` |
 | 3 | Keystone File Index | `steps/phase-03-keystone.md` | `cache/keystone-files.json` |
 | 4 | External Inputs (scanners) | `steps/phase-04-scanners.md` | `phase-04-scanners/*.sarif` |
-| 5 | Parallel Deep Dives (12 cat) | `steps/phase-05-deepdives.md` | `phase-05-<cat>-<partition>.jsonl` |
-| 6 | Config + Methodology Spine | `steps/phase-06-config.md` | `phase-06-config.json`, `asvs.jsonl` |
-| 7 | Synthesis & Report | `steps/phase-07-synthesis.md` | `phase-07-report.md`, `findings.sarif`, `phase-07-severity-gate.json` |
+| 5 | Deep Dives | `steps/phase-05-deepdives.md` | `agent-plan.json`, `phase-05-<cat>-<partition>[.suffix].jsonl` |
+| 6 | Config, exposure, privacy | `steps/phase-06-config.md` | `phase-06-config.json` |
+| 7 | Synthesis & Report | `steps/phase-07-synthesis.md` | `phase-07-report.md`, `findings.json`, `findings.sarif`, `phase-07-severity-gate.json` |
 | 8 | Baseline Persistence | `steps/phase-08-baseline.md` | `baseline.json`, `<output_dir>/security-audit-baseline.json` |
 
-Phases beyond M1 are tracked as **not yet implemented** until their
-milestone lands. When you reach an unimplemented phase in a development build,
-emit a `phase-NN.pending` marker into `.claude-audit/current/` and report
-graceful degradation to the user.
+Every phase runs in every mode, but a cheap mode does much less in each: see §4.
 
 ## 3. Saga Checkpointing — MANDATORY per phase
 
 After each phase produces its artifact, write a `phase-NN.done` marker into
 `.claude-audit/current/`. On resume, scan markers to determine the restart
-point. Delta mode treats a `phase-NN.done` marker plus a matching baseline as
-sufficient to skip the phase.
+point.
 
-**At every phase boundary, run this verification block:**
-
-```bash
-# Replace NN with the just-completed phase number.
-test -f .claude-audit/current/phase-NN-*.json && \
-test -f .claude-audit/current/phase-NN.done && \
-echo "phase-NN: artifact + marker present" || \
-{ echo "phase-NN: MISSING artifact or marker — phase incomplete, do not advance"; exit 1; }
-```
-
-Treat any failure of this check as a hard stop. **Do not advance to
+**At every phase boundary, run the `Verify` block at the end of that phase's page.**
+Treat a failure as a hard stop. **Do not advance to
 phase N+1 without proof on disk that phase N produced what it owes.**
 This is the single most common way previous runs degraded into
-"report-only" output that broke delta mode.
+"report-only" output that broke the next audit.
 
 ## 3.5 Resolve the output directory (preflight, before Phase 0)
 
@@ -331,13 +320,15 @@ OUT=$(jq -r '.output_dir // "docs/security-audit-output"' .claude-audit/config.j
 [ -n "$OUT" ] || OUT=docs/security-audit-output
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   git check-ignore -q "$OUT/findings.sarif" || {
-    printf '\n# claude-security-audit: machine artifacts (v2.6.1)\n%s/*.sarif\n%s/*.cyclonedx.json\n' "$OUT" "$OUT" >> .gitignore
-    echo "Added $OUT/*.sarif and $OUT/*.cyclonedx.json to .gitignore"
+    printf '\n# claude-security-audit: machine artifacts\n%s/*.sarif\n%s/findings.json\n%s/last-diff/\n' "$OUT" "$OUT" "$OUT" >> .gitignore
+    echo "Added the audit's machine files in $OUT to .gitignore"
   }
 fi
 ```
 
-Report the addition to the user; do not do it silently.
+Report the addition to the user; do not do it silently. If the repository is
+public, say that the report will be public with it, and offer an ignored output
+directory (`lib/output-routing.md`).
 
 **Why this step exists.** §1 step 4 has gitignored `.claude-audit/` since v2.1,
 and `<output_dir>` — the directory whose entire purpose is to be committed —
@@ -349,164 +340,114 @@ step is defence in depth rather than the fix. It is still worth doing: the
 machine artifacts are bulky, churn every run, and nobody reviews them in a PR.
 
 The human report and the pruned baseline stay **tracked** deliberately — a
-committed baseline is what makes `mode: delta` work on a fresh clone with no
+committed baseline is what makes `mode: update` work on a fresh clone with no
 arguments (`lib/output-routing.md`), and both are gated before they are
 written.
 
-## 4. Mode-Specific Orchestration
+## 4. Modes
+
+Script names below are in `$SKILL_DIR/lib/`; call them with `python3` from the
+root of the audited repository. Details of the cheap modes:
+[lib/delta-mode.md](lib/delta-mode.md).
+
+### Size decides first
+
+After the preflight of §1 and §3.5, for `full` and `update`:
+
+```bash
+SKILL_DIR=$(cat .claude-audit/.skill-dir); [ -n "$SKILL_DIR" ] || { echo "ERROR: SKILL_DIR not resolved"; exit 1; }
+python3 "$SKILL_DIR/lib/prepare.py"     # update: add --update
+```
+
+SMALL on a full audit: follow [steps/small-project.md](steps/small-project.md)
+instead of the rest of this section, and skip the phase files. SMALL on an update:
+phases 0 to 3 are done, go on with step 2 below. LARGE: go on as written here.
 
 ### full
-Run phases 0→8 in order. Fan-out Phase 5 per §5 below.
 
-### delta
+1. Phases 0 to 3 as written in their files. In Phase 1 also set `review` and
+   `focus` on each partition (§1.2b there): this is what aims the reviewers.
+2. `run-scanners.py` (Phase 4). It can run in the background while you do 3.
+3. Write `.claude-audit/current/project-rules.md` (Phase 5, step 1).
+4. `inventory.py split`, then `baseline.py known` if an earlier baseline exists,
+   then `plan-agents.py plan`. Tell the user the number of agents and the cost
+   range it prints, and go on without waiting.
+5. Start the `inventory` agents, then `inventory.py join`.
+6. Start the `deep-dive` and `config` agents.
+7. Judge the scanner hits, close gaps, have risky code looked at again, the
+   findings sorted into root causes, and the serious ones proved (Phase 5, steps 4 to 6).
+8. `merge-findings.py`, then `finish-audit.py` (Phases 7 and 8).
+9. End as §8 says.
 
-Delta mode prerequisites, enforced as a preflight gate (before Phase 0 runs):
+### update
 
-1. **Baseline presence.** The pruned baseline (resolved per
-   [lib/output-routing.md](lib/output-routing.md): `output:` arg →
-   `.claude-audit/config.json` → `docs/security-audit-output/security-audit-baseline.json`
-   → legacy `docs/security-audit-baseline.json`) AND `.claude-audit/baseline.json`
-   must both exist. If either is missing, abort with: *"Delta mode requires a
-   baseline. Run `/security-audit` in full mode first, then retry."*
+Only when a baseline exists; otherwise say so and offer a full audit.
 
-2. **Baseline age — MUST enforce in code, not prose.** Compute:
-   ```bash
-   created=$(jq -r .created_at .claude-audit/baseline.json)
-   age_days=$(python3 -c "
-   from datetime import datetime, timezone
-   d = datetime.fromisoformat('$created'.replace('Z','+00:00'))
-   print((datetime.now(timezone.utc) - d).days)
-   ")
-   if [ "$age_days" -gt 90 ]; then
-     # Warn; require explicit --force-stale-baseline to proceed.
-     # Without the flag, abort with a message citing created_at + age.
-     exit 1
-   fi
-   ```
-   The 90-day floor is a hard gate, not advisory. Ecosystem
-   vulnerability databases (OSV, semgrep rules, trivy DB) update
-   continuously; a baseline older than 90 days risks skipping newly-
-   published CVEs that a delta-mode run would silently carry over.
+1. Preflight and snapshot. `prepare.py --update` puts the profile and the routes of the
+   last audit back where it finds them, and says which it does not. Correct them where
+   the project changed. `partitions.json` comes from the baseline; do not write it.
+2. `baseline.py changes --mode update`. Exit 1 means it wants something first:
+   new files that belong to no area (add them to `partitions.json`, run again),
+   or a full audit. Tell the user why before starting a full audit instead.
+3. Correct the rows of `phase-02-surface.json` for changed route files, and keep the others. Run the scanners.
+4. `project-rules.md`, then `plan-agents.py plan --mode update`, and go on as in
+   full from step 6. No agents planned is a valid result: go to step 8.
 
-3. **Baseline reachability.** Run `git merge-base --is-ancestor
-   <baseline.git_head> HEAD`. If non-zero, abort: the baseline's commit
-   is no longer in local history.
+### diff and fix-check
 
-4. **Changed-files enumeration.** `ChangedFiles = git diff --name-only
-   <baseline.git_head> HEAD`, filtered through `baseline.ignored`.
+1. Preflight and snapshot. A short profile and `project-rules.md` are enough.
+2. `baseline.py changes --mode diff --base <ref>` (or `--mode fix-check`).
+   Without a baseline, write `partitions.json` first.
+3. `plan-agents.py plan --mode diff` (or `fix-check`): one reviewer. Then
+   `merge-findings.py`, and when it found something `plan-agents.py prove --rest`, those
+   agents, and `merge-findings.py` again.
+4. `finish-audit.py --fail-on HIGH`. It writes to `<output_dir>/last-diff/` and
+   leaves the baseline alone. Exit 1 means a serious new finding, or an area
+   nobody finished.
 
-5. Apply the invalidation algorithm in `lib/delta-mode.md` §2-3.
+### scope and categories
 
-6. Re-run Phases 2-7 only for touched partitions.
-
-7. Carry forward non-touched findings with `source: baseline`.
-
-8. Emit a **Delta Summary** preamble in the Phase 7 report showing:
-   baseline date, baseline commit SHA, current HEAD, changed-file count,
-   touched-partition count, carryover count, new-finding count,
-   fixed-since-baseline count.
-
-The user may override the staleness gate with `--force-stale-baseline`,
-in which case the skill records the override in `audit.log` and in the
-report's provenance section.
-
-### scoped
-Narrow every phase's glob / Grep to the path prefix.
-
-### focused
-Phase 0 and 1 still run (they are cheap and required context). Phase 5 runs
-only the named categories.
+Phases 0 and 1 run as usual. Pass `--scope` or `--categories` to
+`plan-agents.py plan`. A scoped audit writes no baseline.
 
 ### report
-Skip Phases 0-6. Re-emit from existing `.claude-audit/current/` artifacts.
 
-## 5. Fan-Out Rules (Phase 5 Deep Dives)
+`finish-audit.py` again, from the existing artifacts.
 
-**Harness sub-agent adapter.** "Spawn one sub-agent" means use the active
-harness's general-purpose sub-agent primitive:
+## 5. Agents
 
-- Claude Code: the Agent tool with `subagent_type: "general-purpose"`.
+`agent-plan.json` says which agents to start, with which model and effort. The
+prompts are files. [templates/subagent-prompt.md](templates/subagent-prompt.md)
+shows the exact call.
+
+**Harness sub-agent adapter.** "Start an agent" means the active harness's
+general-purpose sub-agent primitive:
+
+- Claude Code: the Agent tool with `subagent_type: "general-purpose"`, plus the
+  plan's `model` and `effort`.
 - GitHub Copilot CLI: the task/subagent tool with
-  `agent_type: "general-purpose"`.
+  `agent_type: "general-purpose"`. Leave `model` and `effort` out: the plan's
+  names are not Copilot's. Use its high-capability general-purpose model.
 
-Do not collapse fan-out when a tool is named differently. If the active
-harness has no writable general-purpose sub-agent primitive, halt Phase 5 and
-report the unsupported runtime rather than synthesizing categories in the
-orchestrator. Use the harness's high-capability general-purpose model. Do not
-force a Claude model ID through Copilot, and do not select a lightweight model.
+If the harness has no writable general-purpose sub-agent, stop and say so. Do
+not write findings for categories no agent reviewed.
 
-For each top-N partition × each deep-dive category:
-- Spawn **one sub-agent** using the template at `templates/subagent-prompt.md`.
-- Model: the harness's high-capability general-purpose default. **Never
-  downgrade to a lightweight model.**
-- **Orchestrator-side re-validation (defense in depth).** After the
-  sub-agent returns, the orchestrator re-runs
-  After loading `SKILL_DIR=$(cat .claude-audit/.skill-dir)`, run:
-  `python3 "$SKILL_DIR/lib/validate-findings.py" --schema "$SKILL_DIR/lib/finding-schema.json"
-  --cwe-map "$SKILL_DIR/lib/cwe-map.json"
-  --require-capabilities auth,idor,token_scope,collection_scope <artifact>`
-  against the emitted JSONL.
-  The sub-agent is *told* to validate before returning; the
-  orchestrator's re-run catches cases where the sub-agent skipped
-  the self-check. Validation failure triggers one retry with the
-  errors quoted back at the sub-agent; second failure records a
-  placeholder INFO finding and proceeds.
-
-  **Honest caveat.** The orchestrator is itself an LLM following
-  `workflow.md`. Nothing *forces* the orchestrator to run the
-  validator either — an uncooperative or distracted orchestrator
-  could skip the step and return success. This is a fundamental
-  property of prompt-driven systems, not a bug fixable with more
-  text. The CI workflow (`.github/workflows/ci.yml`) is the only
-  runtime-enforced validation; it runs against `tests/fixtures/`, not
-  against live-audit artifacts. Users who need cryptographic
-  enforcement should wrap sub-agent invocations in a harness that
-  runs the validator as a hard post-condition.
-
-### File-locking / concurrent writes
-
-Phase 5's artifact-path convention
-(`phase-05-<category>-<partition>.jsonl`) makes collisions unlikely
-by naming. The orchestrator does not rely on file locking: the
-concurrency cap (8 sub-agents) combined with unique per-(category,
-partition) paths keeps writes disjoint. If a future change raises
-the concurrency cap or permits multiple sub-agents on the same
-(category, partition) pair, file-locking needs to be added
-explicitly — *do not* assume the convention protects it.
-
-### Needs-recursion split procedure
-
-If a sub-agent returns `{"status": "needs_recursion", "suggested_split": [...]}`:
-
-1. The orchestrator marks the original partition `deferred`.
-2. For each entry in `suggested_split`, create a new sub-partition:
-   - `id` = suggested id (prefix-disambiguate if collides with an
-     existing partition).
-   - `path` = longest common prefix of `paths_included`.
-   - `paths_included` = as suggested.
-   - Risk score: inherit from the parent partition.
-   - `depth` = parent's depth.
-3. Re-fan-out for each sub-partition × category.
-4. Merge findings from sub-partitions back under the parent partition
-   id at Phase 7 synthesis — so final reports reference the *original*
-   partition, not the sub-split internal detail.
-5. **Recursion floor.** Do not recurse more than 2 levels deep.
-   A sub-sub-partition that still needs_recursion gets a placeholder
-   INFO finding noting the scope was unreachable.
-- **Runtime-resolved model capability.** Use the harness's high-capability
-  general-purpose model without hardcoding a provider-specific model ID. The
-  500K soft / 800K hard raw-code budgets are upper bounds, not assumptions:
-  when the active model's context limit is lower, split early enough to remain
-  below that limit. A partition that cannot fit returns `needs_recursion`
-  regardless of harness.
-- Concurrency cap: **8 sub-agents in flight** (configurable; raise only if
-  the runtime handles it).
-- Per-subagent token budget: 500K soft / 800K hard raw code. A partition over
-  the soft ceiling must return `{"status":"needs_recursion", ...}` so the
-  orchestrator splits it further.
-
-Tail partitions (beyond top-N) receive inventory-only treatment: they are
-enumerated in Phase 2 but do not get a deep-dive sub-agent per category.
+- **Keep to the plan's models.** They come from measured comparisons. Everything
+  is read twice and independently: plainly by a mid-size model at high effort, and
+  function by function by the top model at medium effort. The top model also gets
+  the riskiest functions, what the
+  readers were unsure about, and the sorting into root causes. The mid-size model
+  proves single findings. Do not
+  go below that, and do not raise everything to the top model. The user can change
+  roles in `.claude-audit/config.json` under `models`.
+- **At most 8 at a time.** Each writes only its own files, so none can overwrite
+  another's.
+- **Do not repeat an agent's work** while it runs, and do not paste its files
+  into your context. Its reply tells you what matters.
+- **When an agent fails or stops early,** `merge-findings.py` names the files
+  that are missing or invalid. Send those back to the same agent once. If it
+  fails again, or never comes back, `--final` records a gap. An area nobody reviewed stays due and
+  the next update picks it up.
 
 ## 6. Reporting Checkpoints to the User
 
@@ -523,31 +464,57 @@ artifact; everything else stays on disk.
 
 - **Halt** if no application source code is found. This audit requires a
   codebase to analyze.
-- **Halt** if the current working directory is not a git repository. Baseline
-  and delta mode require git state.
-- **Halt** if `delta` mode is invoked and no baseline exists after offering to
-  fall back to `full`.
+- **Halt** if the current working directory is not a git repository. The baseline
+  and `update` require git state.
+- **Halt** if `update` is asked for, no baseline exists, and the user does not
+  want a full audit instead.
 - **Do not halt** for missing scanners — continue in degraded mode.
-- **Do not halt** for unimplemented phases in development builds — write the
-  pending marker and continue.
 
 ## 8. Final Output
 
-Canonical machine state is always written to the blackboard FIRST:
-- `.claude-audit/current/findings.sarif` (SARIF 2.1.0)
-- `.claude-audit/current/findings.cyclonedx.json` (SBOM, when scanners can
-  produce one).
-- `.claude-audit/baseline.json` (full; gitignored)
+`finish-audit.py` writes the canonical copies to `.claude-audit/current/` and
+the results to `<output_dir>`:
 
-Then copy the deliverables to the resolved `<output_dir>` (default
-`docs/security-audit-output/`, see [lib/output-routing.md](lib/output-routing.md)):
-- `<output_dir>/security-audit-report.md` (the human report)
-- `<output_dir>/findings.sarif`
-- `<output_dir>/findings.cyclonedx.json`
-- `<output_dir>/security-audit-baseline.json` (pruned; checked in)
+- `security-audit-report.md`: for people
+- `findings.json`: the fix list, for the next agent
+- `findings.sarif`: checked findings, and any rated high or critical
+- `security-audit-baseline.json`: commit it, so the next audit is cheap
 
-Present a short summary to the user with counts by severity, a pointer to the
-report path, and the three next-step options from v1:
-1. "fix finding <id>"
-2. "fix all CRITICAL and HIGH findings"
-3. "create a GitHub issue for this report"
+Tell the user, in this order and in plain words:
+
+1. How many findings there are and how many root causes are behind them. Then the
+   critical and high root causes, each as who can do what. Say so when there are none.
+2. What was **not** covered.
+3. New, fixed and still open compared with the last audit.
+4. Where the report is.
+5. If the credential gate fired: which credential to rotate.
+
+**Then ask one question** (skip it when `AUDIT_NONINTERACTIVE=1`, and when there
+is nothing open). In Claude Code use the question tool.
+
+> What do you want to do with these findings?
+> 1. **Scope a security sprint now.** Go through the root causes in order and decide
+>    for each: fix now, later, or accept. Agree the scope before changing code.
+>    Afterwards `mode: fix-check` proves that they are fixed.
+> 2. **Check the rest first.** Only when `finish-audit.py` printed NOT CHECKED YET:
+>    give its number of findings and its price.
+> 3. **Upload them to GitHub Security** to track and deal with later. Not yet
+>    proven on a live repository.
+> 4. **Do nothing.** The baseline remembers them.
+
+For 1: one agent per root cause can fix the findings under it. `findings.json` lists
+the root causes in order, each with the ids of its findings. The next audit continues
+from there: it reviews only what changed.
+
+For 2: `plan-agents.py prove --rest`, start the agents it names, `merge-findings.py`,
+`finish-audit.py`, and ask again. An unchecked finding is "not checked yet". Never call
+it minor or wrong.
+
+For 3: run `track-github.py preview`, show the user the number and who can see
+them, and run `track-github.py upload --yes --repo <owner/name from the preview>` only
+after a clear yes. Never upload
+without being asked, and never upload raw scanner output.
+
+When the user decides about a root cause or a single finding, record it, or the next
+audit raises it again: `baseline.py decide --id <RC-... or finding id> --state accepted|deferred|false-positive --reason "..."`,
+with `--owner` and `--until` for HIGH and CRITICAL.

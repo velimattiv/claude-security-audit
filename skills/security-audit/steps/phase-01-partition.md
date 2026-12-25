@@ -107,6 +107,21 @@ For each partition, compute:
 | `frameworks` | frameworks from Phase 0 whose `evidence` file lives under this partition |
 | `container_boundary` | true if `Dockerfile` at partition root |
 
+## 1.2b — Aim the reviewers (v3)
+
+Set two more fields on each full-depth partition. `lib/plan-agents.py` uses them.
+
+- **`review`**: `front-line` for code that strangers, users or admins reach
+  directly; `background` for other server code (jobs, domain logic, shared
+  libraries); `bundle` for plugins, infrastructure, database schema and web
+  pages. Front-line code is read twice, by different agents, so size those areas
+  at 10,000 to 20,000 lines. Background areas can be larger.
+- **`focus`**: 3 to 8 places worth looking, naming real files and flows of this
+  project. A list, or an object of category to list. Good: "the CSV export builds
+  its query in lib/report/query.ts from three request fields". Useless: "check
+  for SQL injection". Take them from Phase 0, the routes, the git log and what
+  makes this project unusual. This is the most valuable thing you write.
+
 ## 1.3 — Risk Scoring (0-9)
 
 Compute three sub-scores, sum to 0-9:
@@ -152,27 +167,20 @@ drivers.
 
 ## 1.4 — Deep-Dive Budget
 
-Sort partitions by `risk.score` descending. Read the `top_n` value from
-the invocation dict (parsed per `workflow.md §0`). Default when
-unspecified: **8**.
+Every partition gets `depth: "full"`, unless the user passed `top_n`. Then sort by
+`risk.score` descending: the first `top_n` stay `"full"`, the rest get
+`"inventory-only"`. Those are still read twice like everything else; what they do
+not get is the specialists that look across areas, and the report says so.
 
-- Top `top_n` partitions receive `depth: "full"`.
-- Remaining partitions receive `depth: "inventory-only"` — they still get
-  Phase 2 surface enumeration, but Phase 5 deep-dive sub-agents do not spawn
-  for them.
-
-If `top_n >= partitions.length`, every partition is at full depth; there
-is no inventory-only tail. Record the effective value in the emitted
-manifest's `deep_dive_budget.top_n` for downstream traceability — this
-field is the *effective* cap applied, not just the user's request.
+Record the effective number in `deep_dive_budget.top_n`.
 
 Emit:
 ```json
 {
   "deep_dive_budget": {
-    "top_n": 8,
-    "full_depth_count": 5,
-    "inventory_only_count": 2
+    "top_n": 7,
+    "full_depth_count": 7,
+    "inventory_only_count": 0
   }
 }
 ```
@@ -212,13 +220,8 @@ worse. Fix it by adding the missing partition (usually the right answer: an
 unglobbed handler directory deserves its own partition and its own risk score)
 or by adding a deliberate `ignore.txt` entry.
 
-The script also prints the **deep-dive cut line** — which partitions fell below
-`top_n` and how many source files they hold. A budget decision is legitimate; an
-*invisible* budget decision is how a partition ranked #9 against a default
-`top_n: 8` quietly became inventory-only. Read the cut line before proceeding: if
-an inventory-only partition holds request handlers, raise `top_n`. Phase 2 §2.13
-will additionally promote it on surface evidence, but that is a backstop, not a
-substitute for looking.
+With `top_n`, the script also prints which partitions fell below it and how many
+source files they hold. If one of them holds request handlers, tell the user.
 
 Then write `phase-01.done`.
 

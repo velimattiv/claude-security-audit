@@ -376,6 +376,13 @@
             "null"
           ],
           "description": "Test id/path of a regression test that FAILS against the vulnerable code. Required for state=verified (gate L3). In the incident this gate exists for, the fix shipped with no denial test and a sibling test mocked the very gate it should have pinned — so 'fixed' was never mechanically proven and the class recurred on a different endpoint."
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "For state=accepted: accepted (we live with it) or deferred (we fix it later, by `expiry`)."
         }
       }
     },
@@ -406,6 +413,23 @@
     "sibling_pattern": {
       "type": "string",
       "description": "The grep/AST pattern actually run repo-wide to derive `sibling_sites`. Required whenever `sibling_sites` is present, INCLUDING when it is empty — an empty list with no pattern is an omission wearing a claim's clothes, which is the exact shape this field exists to prevent."
+    },
+    "also_cwe": {
+      "type": "array",
+      "items": {"type": "string", "pattern": "^CWE-\\d+$"},
+      "description": "Other kinds of flaw that joined reports named at the same place. Written by merge-findings.py."
+    },
+    "root_cause": {
+      "type": "string",
+      "description": "Id of its entry in root-causes.json. Set by merge-findings.py."
+    },
+    "protected_by": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 300,
+      "description": "Set when the code is unsafe but a control elsewhere is the only thing that stops an attacker today. Names the control and its file:line. Rows of MEDIUM or below are reported under 'Unsafe, but currently protected' and are not uploaded; HIGH and CRITICAL stay ordinary findings."
     },
     "refutation_scope": {
       "type": [
@@ -474,6 +498,16 @@
         "false"
       ],
       "description": "v2.6.1. `true` marks a finding about THIS SKILL's own artifacts rather than about the audited code: credential material that a prior audit run wrote into the repository (phase-04-scanners.md §4.4c), or that this run's own deliverable gate scrubbed (phase-07-synthesis.md §7.10a). Present because these two must never aggregate with findings about the user's code — through v2.6.0 the skill copied gitleaks' verbatim `region.snippet.text` into a tracked `<output_dir>/findings.sarif`, and the reason it survived two separate detections is that the resulting hits were triaged as prior-artifact noise. A flat, greppable flag is what makes that triage call visible instead of implicit. Phase 7 carries it to the SARIF result as `properties.skill_self_leak`."
+    },
+    "run_status": {
+      "enum": [
+        "new",
+        "open",
+        "reopened",
+        "accepted",
+        "closed"
+      ],
+      "description": "Set by merge-findings.py: this finding compared with the last audit. `closed` needs evidence of a fix; not seeing a finding again never closes it."
     }
   }
 }

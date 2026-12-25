@@ -15,17 +15,36 @@ permissions:
   contents: read
 
 jobs:
+  # The branch rules ask for a check called "validate". The two runs below have
+  # their Python version in the name, so this one speaks for both.
   validate:
+    needs: tests
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.tests.result }}
+
+  tests:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        # oldest version the scripts support, and the newest release
+        python: ["3.11", "3.15"]
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python }}
 
       - name: Install validator dependencies
         run: |
@@ -126,6 +145,16 @@ jobs:
           # headless + subagent adapter contracts for both supported harnesses.
           bash tests/test-harness-compat.sh
 
+      - name: Audit scripts, start to finish
+        run: |
+          # Stand-ins for agents, scanners and GitHub: plan, merge, report,
+          # baseline, incremental modes, decisions, leaked credential.
+          python3 tests/test-audit-scripts.py
+
+      - name: Scanner call safety
+        run: |
+          bash tests/test-scanner-calls.sh
+
       - name: Compile-check cat-*.md regex patterns (polyglot regression guard)
         run: |
           python3 scripts/validate-patterns.py
@@ -140,6 +169,13 @@ jobs:
       - name: Validate install-snippet version pins
         run: |
           scripts/validate-install-pins.sh
+
+      - name: Scanner pins vs. latest releases (warns, never fails the build)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          scripts/install-scanners.sh --check-pins \
+            || echo "::warning::A scanner pin in scripts/install-scanners.sh is behind upstream."
 
       - name: Summary
         if: always()

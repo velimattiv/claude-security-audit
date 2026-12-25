@@ -1,9 +1,12 @@
 # Scanner Bundle Reference
 
-Companion to `steps/phase-04-scanners.md`. One section per tool. Install
-hints are authoritative for `scripts/install-scanners.sh`.
+Companion to `steps/phase-04-scanners.md`. `lib/run-scanners.py` holds the exact
+calls and is authoritative; `scripts/install-scanners.sh` holds the versions.
+**Always:** semgrep, osv-scanner, gitleaks, trivy, zizmor. **When the project
+matches:** checkov, brakeman, govulncheck. **On request** (`--with`):
+trufflehog, hadolint, grype, kube-linter, sbom, psalm (it runs the project's code).
 
-## Required (always attempted)
+## Always, and on request
 
 ### semgrep
 
@@ -34,15 +37,18 @@ hints are authoritative for `scripts/install-scanners.sh`.
   - History (slow): `gitleaks git . --report-format sarif --report-path phase-04-scanners/gitleaks-history.sarif` (20 min timeout)
 - **License.** MIT.
 
-### trufflehog
+### trufflehog (on request)
 
 - **Role.** Verified-secret sweep (validates credentials against vendor APIs).
 - **Install.** `curl -sSfL https://raw.githubusercontent.com/trufflesecurity/trufflehog/main/scripts/install.sh | sh -s -- -b /usr/local/bin` (read before running on your host).
-- **Invoke.** `trufflehog git file://. --json --results=verified > phase-04-scanners/trufflehog.json`
+- **Invoke.** `trufflehog --no-update git file://. --json --results=verified > phase-04-scanners/trufflehog.json`
   - Flag note: `--only-verified` is soft-deprecated as of trufflehog 3.88+ in
     favour of `--results=verified` (which also accepts `unknown`/`unverified`).
     `--only-verified` still works on 3.95.x but emits a deprecation notice;
     use `--results=verified`.
+  - **`--no-update` is required.** TruffleHog updates itself at startup. In an
+    audit container the update failed after the old binary was already gone, so
+    the scanner deleted itself. A pinned tool must not replace itself anyway.
 - **Output.** JSONL; convert to SARIF during post-processing.
 - **Caveat.** `--results=verified` makes network calls to vendor APIs. Document this in the report's provenance section. A `--no-verification` alternative exists if outbound calls are disallowed.
 
@@ -51,12 +57,12 @@ hints are authoritative for `scripts/install-scanners.sh`.
 - **Role.** Dockerfile + IaC + vuln scanning + SBOM.
 - **Install.** Prebuilt binary from `aquasecurity/trivy/releases` or `brew install trivy` / apt repo.
 - **Invoke.**
-  - Full repo: `trivy fs --scanners vuln,secret,misconfig,license --format sarif --output phase-04-scanners/trivy.sarif .`
+  - Full repo: `trivy fs --scanners misconfig --format sarif --output phase-04-scanners/trivy.sarif .`
   - IaC only: `trivy config -f sarif -o phase-04-scanners/trivy-iac.sarif .`
-  - SBOM: `trivy fs --format cyclonedx -o phase-04-scanners/sbom.cyclonedx.json .`
+  - SBOM, on request: `trivy fs --format cyclonedx --output .claude-audit/current/findings.cyclonedx.json .`
 - **License.** Apache-2.0.
 
-### hadolint
+### hadolint (on request)
 
 - **Role.** Dockerfile lint.
 - **Install.** Prebuilt binary from `github.com/hadolint/hadolint/releases` or `brew install hadolint`.

@@ -102,7 +102,9 @@ fi
 
 DEST_PARENT="$(dirname "$DEST")"
 STAGE="$DEST_PARENT/.security-audit.install.$$"
-BACKUP="$DEST_PARENT/.security-audit.backup-$(date -u +%Y%m%dT%H%M%SZ)-$$"
+# Beside the skills folder, not inside it: harnesses load every folder in there,
+# so a backup would show up as a second, older security-audit skill (issue 48).
+BACKUP="$(dirname "$DEST_PARENT")/skill-backups/security-audit-$(date -u +%Y%m%dT%H%M%SZ)-$$"
 MOVED_OLD=0
 ACTIVATED=0
 
@@ -135,7 +137,14 @@ for required in SKILL.md VERSION manifest.yaml lib/validate-findings.py; do
   fi
 done
 
+# The container wrapper for the scanners stays in this clone. A project-scope copy
+# can be committed, so it gets no path of this machine.
+if [ "$SCOPE" = "user" ]; then
+  (cd "$(dirname "$0")/.." && pwd -P) > "$STAGE/.installed-from"
+fi
+
 if [ -e "$DEST" ] || [ -L "$DEST" ]; then
+  mkdir -p "$(dirname "$BACKUP")"
   mv "$DEST" "$BACKUP"
   MOVED_OLD=1
 fi

@@ -45,12 +45,8 @@ export PATH="$HOME/.local/bin:$PATH"   # add to ~/.bashrc / ~/.zshrc
 
 `install-scanners.sh` prefers `/usr/local/bin` if writable. On systems
 where it is owned by root (typical macOS + Linux), the script falls back
-to `~/.local/bin`. Either add that to `PATH` (see above) or re-run with
-`SUDO=sudo`:
-
-```bash
-SUDO=sudo scripts/install-scanners.sh
-```
+to `~/.local/bin`. Add that to `PATH` (see above), or choose a folder you own with
+`PREFIX=<folder> scripts/install-scanners.sh`.
 
 ### Trivy "failed to download vulnerability DB: context deadline exceeded"
 
@@ -103,12 +99,8 @@ framework identifier and we'll add the recipe.
 `--config auto` requires metrics to be ON (semgrep sends the detected
 languages to the registry to pick rules). The skill's default opts OUT
 of telemetry and uses explicit rulesets instead
-(`p/security-audit` + `p/owasp-top-ten` + `p/jwt`). If you want the
-broader `auto` set, set an env var before the skill runs:
-
-```bash
-export SEMGREP_SEND_METRICS=on
-```
+(`p/security-audit` + `p/owasp-top-ten` + `p/jwt`). To use other rules, point
+`AUDIT_SAST_RULES` at a folder of your own.
 
 ### OSV-scanner returns 0 findings on a repo with known CVEs
 
@@ -169,23 +161,22 @@ finding breaks validation. If `gh api` / GitHub Action upload errors:
    to spot any malformed rows.
 2. File an issue with the offending row — we'll fix the emitter.
 
-## Delta mode
+## Incremental modes
 
-### "Baseline >90 days old — falling back to full"
+- **"new source files belong to no area"**: add them to `paths_included` of an area
+  in `.claude-audit/current/partitions.json` and run `baseline.py changes` again.
+- **"the baseline has no file hashes and its commit is not in this clone"**: a v2
+  baseline and a shallow clone. Fetch the full history, or run a full audit.
+- **"no baseline is written: a serious finding was lowered"**: let the agent that
+  checks it say why, in the `why` of its verdict, and merge again. Accepting the
+  finding with `baseline.py decide` also clears the message, but then you accept the
+  risk. Do not delete the old baseline to make the message go away.
+- **"no common history with origin/main"** in CI: check out with `fetch-depth: 0`.
 
-Rule of thumb: re-run a full audit quarterly. The 90-day floor is
-conservative because OSV / gitleaks rule updates land continuously and
-would be skipped in delta. Override:
+## The audit stopped in the middle
 
-```bash
-/security-audit mode: delta --force-stale-baseline
-```
-
-### "Baseline git_head unreachable from HEAD"
-
-Your baseline was created on a commit that's no longer in your local
-history (e.g., after a rebase or a shallow pull). Re-run full mode; the
-new baseline supersedes the old.
+Everything is on disk. Ask to continue: agents whose files exist are not started
+again, and `merge-findings.py` names what is missing.
 
 ## Reporting bugs
 
