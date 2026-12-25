@@ -60,13 +60,13 @@ def rate(diff):
 def with_root_cause():
     """The gate rates flaws by which ones could be combined, which made a small timing leak critical in a measured
     run. Where an agent has weighed the root cause, with its combinations, that rating is the upper limit."""
-    roots = {x["id"]: x for x in read_json(CUR / "root-causes.json", []) if not x.get("auto")}
+    roots = {x["id"]: x for x in read_json(CUR / "root-causes.json", []) }
     all_rows = read_jsonl(ROWS)[0]
     before = {r["fingerprint"]: r["severity"] for r in read_jsonl(CUR / "phase-07-findings-annexed.jsonl")[0]}
     for r in all_rows:
         x = roots.get(r.get("root_cause"))
-        limit = x["without_guardrail" if r.get("protected_by") else "today"].upper() if x else None
-        if limit and r.get("own_rating"):  # checked on its own
+        limit = x["without_guardrail" if r.get("protected_by") else "today"].upper() if x and not x.get("auto") else None
+        if r.get("own_rating"):  # checked on its own
             limit = before.get(r.get("fingerprint"), limit)
         if limit and RANK[severity(r)] > RANK[limit]:
             r["severity"] = r["severity_computed"] = limit

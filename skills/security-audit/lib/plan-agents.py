@@ -640,8 +640,7 @@ def group(plan):
 
 def unchecked(rest):
     """[(root cause, its findings nobody checked)], serious causes only unless `rest`."""
-    given, out = handed_out("prove-in-*.json"), []
-    rows = [r for r in open_rows() if r.get("attacked") in (None, "not_attempted") and r["id"] not in given]
+    out, rows = [], [r for r in open_rows() if r.get("attacked") in (None, "not_attempted")]
     for x in read_json(CUR / "root-causes.json", []):
         mine = [r for r in rows if r.get("root_cause") == x["id"]]
         if mine and (rest or {x["today"], x["without_guardrail"]} & SERIOUS):
@@ -651,8 +650,16 @@ def unchecked(rest):
 
 def prove(plan, rest):
     """Is it true? By default for serious root causes only: that is where a wrong answer costs most."""
-    batches, size = [], PROVE_SIZE
+    batches, size, given = [], PROVE_SIZE, set()
+    for f in CUR.glob("prove-in-*.json"):  # still with an agent, or answered since the last merge
+        n, asked = f.stem.removeprefix("prove-in-"), handed_out(f.name)
+        if not (CUR / f"verdicts-{n}.json").exists():
+            print(f"note: prove-{n} has not answered; if it is not running, start it again")
+            given |= asked
+        else:
+            given |= asked & {str(v.get("id")) for v in read_loose(CUR / f"verdicts-{n}.json")[0] if v.get("attacked")}
     for x, mine in unchecked(rest):
+        mine = [r for r in mine if r["id"] not in given]
         for i in range(0, len(mine), PROVE_SIZE):
             part = mine[i:i + PROVE_SIZE]
             if size + len(part) > PROVE_SIZE:

@@ -47,6 +47,9 @@ def hash_at(row, line=None):
     return line_hash(lines[n - 1]) if 0 < n <= len(lines) else None
 
 
+VERDICTS = {"confirmed": 3, "partial": 2, "unsure": 1, "refuted": 0}  # the strongest wins
+
+
 class Merge:
     def __init__(self):
         self.gaps, self.areas, self.repair = [], set(), []
@@ -73,9 +76,18 @@ class Merge:
         return self.loose[path]
 
     def verdict_files(self):
-        """[(file, its entries)], those with a usable id."""
-        return [(f, [v for v in self.said(f) if isinstance(v.get("id"), str)])
-                for f in [*sorted(CUR.glob("verdicts-*.json")), CUR / "lead-verdicts.json"]]
+        """[(file, its usable entries)]"""
+        out = []
+        for f in [*sorted(CUR.glob("verdicts-*.json")), CUR / "lead-verdicts.json"]:
+            good = []
+            for v in self.said(f):
+                sev, a = (str(v.get(k) or "").strip() for k in ("proposed_severity", "attacked"))
+                v = {**v, "proposed_severity": sev.upper(), "attacked": a.lower()}
+                if isinstance(v.get("id"), str) and (sev.lower() in SCALE and str(v.get("why") or "").strip()
+                                                     if v["id"].startswith("RC-") else v["attacked"] in VERDICTS):
+                    good.append(v)
+            out.append((f, good))
+        return out
 
     def groups(self):
         """The entries of the sorting agents, in their order. Broken parts of an entry are left out."""
@@ -150,15 +162,15 @@ class Merge:
                 n = f.stem.removeprefix("group-in-")
                 self.repair.append(f"group-{n}: {len(left)} findings are in no entry of groups-{n}.json: {', '.join(left[:5])}")
                 self.gap(f"sorting, group-{n}", f"{len(left)} findings have no root cause, such as {', '.join(left[:8])}; each stands on its own")
+        told = {v["id"] for _, entries in self.verdict_files() for v in entries}
         for f in sorted(CUR.glob("prove-in-*.json")):
-            n = f.stem.removeprefix("prove-in-")
-            told, asked = {str(v.get("id")) for v in self.said(CUR / f"verdicts-{n}.json")}, read_json(f)
+            n, asked = f.stem.removeprefix("prove-in-"), read_json(f)
             roots = [x["id"] for x in asked["root_causes"] if x["id"] not in told and not x.get("auto")]
             left = [r["id"] for r in asked["candidates"] if r["id"] not in told]
             if roots:
-                self.repair.append(f"prove-{n}: {len(roots)} root causes have no entry in verdicts-{n}.json: {', '.join(roots[:5])}")
+                self.repair.append(f"prove-{n}: {len(roots)} root causes have no entry in verdicts-{n}.json with a rating and a `why`: {', '.join(roots[:5])}")
             if left:
-                self.repair.append(f"prove-{n}: {len(left)} findings have no verdict in verdicts-{n}.json: {', '.join(left[:5])}")
+                self.repair.append(f"prove-{n}: {len(left)} findings have no verdict in verdicts-{n}.json that is one of {', '.join(VERDICTS)}: {', '.join(left[:5])}")
                 self.gap(f"checking, prove-{n}", f"no verdict on {len(left)} findings, such as {', '.join(left[:8])}; they stay, unchecked")
         never = defaultdict(list)
         for (area, cat) in planned:
@@ -217,7 +229,7 @@ class Merge:
             r.pop("postconditions", None), r.pop("preconditions", None)
             r["file"] = norm_path(r["file"])
         # an agent numbers from 1 again and can hit the id of a known finding
-        ids = {f["id"] for f in (self.base or {}).get("findings_carryover") or [] if f.get("id")}
+        ids = {i for f in (self.base or {}).get("findings_carryover") or [] for i in (f.get("id"), *(f.get("aliases") or [])) if i}
         for r in rows + leads:
             name, n = r["id"], 2
             while r["id"] in ids:
@@ -363,7 +375,7 @@ class Merge:
     def verdicts(self, rows, last=False):
         by = {r["id"]: r for r in rows}
         by.update({a: r for r in rows for a in r.get("aliases") or [] if a not in by})
-        weight = {"confirmed": 3, "partial": 2, "unsure": 1, "refuted": 0}
+        done = set(self.heard)  # by the first pass: such an id can be another finding's old name by now
         agents, lead = [], []
         for f, entries in self.verdict_files():
             (lead if f.name.startswith("lead") else agents).append((f, entries))
@@ -373,7 +385,7 @@ class Merge:
                 for v in entries:
                     if v["id"].startswith("RC-"):
                         continue  # about a root cause, see root_causes()
-                    r = by.get(v["id"])
+                    r = by.get(v["id"]) if v["id"] not in done else None
                     if r is not None:
                         about.setdefault(r["id"], (r, []))[1].append(v)
                     elif last and v["id"] not in self.heard:
@@ -381,27 +393,27 @@ class Merge:
             for r, vs in about.values():
                 self.heard |= {v["id"] for v in vs}
                 # reports that were joined can have been checked one by one: what one check confirmed, another does not undo
-                v = max(vs, key=lambda v: (weight.get(v.get("attacked"), -1), RANK.get(str(v.get("proposed_severity") or "").upper(), 0)))
-                if weight.get(v.get("attacked"), 0) and any(x.get("attacked") == "refuted" for x in vs):
+                v = max(vs, key=lambda v: (VERDICTS[v["attacked"]], RANK.get(v["proposed_severity"], 0)))
+                if VERDICTS[v["attacked"]] and any(x["attacked"] == "refuted" for x in vs):
                     self.gap(f"verdicts on {r['id']}", "one check confirmed a report and another disproved the one joined with it; it stays")
                 self.heard.add(r["id"])
-                a = v.get("attacked")
+                a = v["attacked"]
                 if a == "refuted" and not str(v.get("refutation_scope") or "").strip():
                     self.gap(f"verdict on {r['id']}", "called refuted without saying what was examined; kept as a finding")
                     a = "partial"
                 if a == "unsure":  # true or not depends on a fact outside the code: a question for the owner
                     a, r["confidence"] = "partial", "POSSIBLE"
-                if a not in ("confirmed", "partial", "refuted"):
-                    continue
                 r["attacked"] = a
                 why = str(v.get("why") or "")
                 r["notes"] = f"Independent check: {why}"[:400]
                 if a == "partial" and v.get("protected_by"):
                     r["protected_by"] = str(v["protected_by"])[:300]
+                elif a == "confirmed":  # no control stops it, whatever its finder thought
+                    r.pop("protected_by", None)
                 for k in ("preconditions", "postconditions"):
                     if v.get(k):
                         r[k] = v[k]
-                new = str(v.get("proposed_severity") or "").upper()
+                new = v["proposed_severity"]
                 if a == "refuted":  # it keeps its rating, and is reported as disputed
                     r["refutation_scope"] = str(v["refutation_scope"])[:400]
                 else:
@@ -477,7 +489,7 @@ class Merge:
                                           "These are leads now, not findings."))
                 continue
             said = [s for key in {fid, fp} for s in status.get(key, [])]
-            states = {s.get("status") for s in said}
+            states = {str(s.get("status")) for s in said}
             proof = next((s for s in said if s.get("status") in ("fixed", "gone") and str(s.get("evidence") or "").strip()), None)
             accepted = baseline.is_accepted(f)
             expired = not accepted and (f.get("lifecycle") or {}).get("state") == "accepted"
@@ -489,9 +501,18 @@ class Merge:
                     cur["id"] = f["id"]
                 cur["fingerprint"], cur["run_status"] = fp, "open"
                 cur["first_seen_at"] = f.get("first_seen_at") or base.get("created_at")
-                for k in ("root_cause", "attacked"):
-                    if f.get(k) and f[k] != "refuted":
-                        cur.setdefault(k, f[k])
+                higher, lost = RANK[cur["severity"]] > RANK[sev], f.get("protected_by") and not cur.get("protected_by")
+                if cur.get("attacked"):
+                    cur.setdefault("root_cause", f.get("root_cause"))
+                elif f.get("attacked") not in ("confirmed", "partial"):  # nobody checked it yet
+                    cur.setdefault("root_cause", f.get("root_cause"))
+                elif not lost and (unchanged or not higher):  # the check still holds, and so does its rating
+                    cur.update(attacked=f["attacked"], severity=sev, root_cause=f.get("root_cause"))
+                    if f.get("confidence") == "POSSIBLE":
+                        cur["confidence"] = "POSSIBLE"
+                # otherwise what was checked has changed: it is sorted and proved again
+                if not cur.get("root_cause"):
+                    cur.pop("root_cause", None)
                 cur["severity_history"] = (f.get("severity_history") or []) + (cur.get("severity_history") or [])
                 if RANK[cur["severity"]] < RANK[sev] and not any(h["run_id"] == self.run for h in cur["severity_history"]):
                     cur["severity"] = sev  # a lower rating needs a reason, and nobody gave one
@@ -586,7 +607,7 @@ class Merge:
         old = {x["id"]: x for x in base.get("root_causes") or [] if x.get("id")}
         roots = {i: {**x, "order": 10 ** 6} for i, x in old.items()}
         named = {x["title"].lower(): x["id"] for x in roots.values()}
-        placed, weighed = set(), set()
+        placed, weighed = set(), {}  # what the sorting agents of this run said
         for n, x in enumerate(self.groups()):
             key = x["title"].lower()
             rid = x["id"] if x["id"] in roots else named.get(key)
@@ -601,7 +622,7 @@ class Merge:
             # known already, or named twice: sorting sees only a part of its findings, so it can raise a rating, not lower it
             roots[rid] = {**was, "order": min(n, was["order"]), **{k: worse(v, was.get(k)) for k, v in got.items()},
                           **{k: str(was.get(k) or x.get(k) or "")[:500] for k in ("attack", "fix")}}
-            weighed.add(rid)
+            weighed[rid] = worse(got["today"], weighed.get(rid))
             for r in mine:
                 if id(r) not in placed:
                     placed.add(id(r))
@@ -611,14 +632,15 @@ class Merge:
         asked, answers, handed = defaultdict(int), defaultdict(list), set()
         for f in CUR.glob("prove-in-*.json"):
             doc = read_json(f)
+            if not self.said(CUR / f"verdicts-{f.stem.removeprefix('prove-in-')}.json"):
+                continue  # it never answered
             handed |= {id(by[c["id"]]) for c in doc["candidates"] if c["id"] in by}
             for x in doc["root_causes"]:
                 asked[x["id"]] += 1
         for f, entries in self.verdict_files():
             for v in entries:
-                got = str(v.get("proposed_severity") or "").lower()
-                if v["id"] in roots and got in SCALE and str(v.get("why") or "").strip():
-                    answers[v["id"]].append((got, str(v["why"])[:300]))
+                if v["id"] in roots:
+                    answers[v["id"]].append((v["proposed_severity"].lower(), str(v["why"])[:300]))
 
         live = [r for r in rows if r["run_status"] in ("new", "open", "reopened", "accepted") and r.get("attacked") != "refuted"
                 and r["category"] != "methodology"]
@@ -639,7 +661,7 @@ class Merge:
             here, own = {r["fingerprint"] for r in todo}, [r for r in todo if r.get("own_rating")]
             gone = [f for f in base.get("findings_carryover") or [] if f.get("root_cause") == x["id"] and f.get("fingerprint") not in here
                     and not baseline.is_accepted(f)]
-            refuted = [r for r in rows if r.get("root_cause") == x["id"] and r.get("attacked") == "refuted"]
+            refuted = [r for r in rows if r.get("root_cause") == x["id"] and r.get("attacked") == "refuted" and r["id"] in self.heard]
             told = answers.get(x["id"]) or []
             if told and len(told) >= asked[x["id"]]:
                 got, why = min(told, key=lambda t: SCALE.index(t[0]))
@@ -648,8 +670,12 @@ class Merge:
                     x["today"], x["rerated"] = got, why
             elif told:
                 x["today"] = worse(x["today"], *(t[0] for t in told))
-            elif (gone or refuted or todo and x["id"] in weighed and len(own) == len(todo)) and x["today"] != worst(todo or mine):
-                x["today"], x["rerated"] = worst(todo or mine), "Rated as the worst finding that is left: others were fixed, disproved, accepted or rated lower."
+            elif gone or refuted or todo and x["id"] in weighed and len(own) == len(todo):
+                left = worst(todo or mine)
+                if gone and not refuted and len(own) < len(todo):  # sorting saw what is left, and can rate a combination higher
+                    left = worse(left, weighed.get(x["id"]))
+                if left != x["today"]:
+                    x["today"], x["rerated"] = left, "Rated as the worst finding that is left: others were fixed, disproved, accepted or rated lower."
             x["today"] = worse(x["today"], worst(own))
             x["without_guardrail"] = worse(x["without_guardrail"], x["today"], worst(own, False))  # losing a control never makes it better
             for r in mine:

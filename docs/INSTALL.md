@@ -8,7 +8,7 @@ coverage.
 
 - One supported harness: Claude Code CLI 2.1.0+ (`claude --version`) or
   GitHub Copilot CLI (`copilot --version`)
-- `git`, `bash`, `python3` (3.10+) — should already be present
+- `git`, `bash`, `python3` (3.11+) — should already be present
 - Linux or macOS (Linux container is the canonical target;
   WSL works; native Windows is not supported)
 - Optional: `pip install jsonschema pyyaml` for full assertion-suite
@@ -41,7 +41,7 @@ validators, and templates are also required.
 ## Recommended install: isolated full container
 
 The canonical deployment shape — and the only one that doesn't put
-six security tools with auto-updating databases on your daily-driver
+several security tools with auto-updating databases on your daily-driver
 host — runs the entire audit inside a disposable container. The agent
 harness, skill, scanner bundle, and audit target all live
 in the container; nothing leaks to your host.
@@ -78,7 +78,7 @@ ls  ~/.copilot/skills/security-audit/lib/validate-findings.py # must exist
 #    container, host pollution is a non-concern — scanners belong
 #    in the container that's about to be thrown away.
 bash ~/Code/csa/scripts/install-scanners.sh
-bash ~/Code/csa/scripts/install-scanners.sh --check    # all six [OK]?
+bash ~/Code/csa/scripts/install-scanners.sh --check    # all [OK]?
 
 # 6. Run the audit
 cd /workspace/target
@@ -120,7 +120,7 @@ it's a reasonable simplification of the recommended pattern.
 bash ~/Code/csa/scripts/install-scanners.sh
 ```
 
-Six security tools with auto-updating detection databases on your
+Several security tools with auto-updating detection databases on your
 laptop is invasive host state for a tool that may run once a week.
 **Don't half-install** — a partial host install (some scanners
 present, some missing) is worse than no install because the audit
@@ -236,11 +236,11 @@ project destination.
 | hadolint | `~/.local/bin/hadolint` |
 
 Make sure `~/.local/bin/` is on your `PATH`. Run
-`scripts/install-scanners.sh --check` to verify all six landed.
+`scripts/install-scanners.sh --check` to verify that all landed.
 
 **Path B — container-isolated** doesn't touch the host. The
 `run-audit-in-container.sh` wrapper builds a Podman/Docker image with
-all six scanners pre-baked and runs each scanner ephemerally with
+all scanners pre-baked and runs each scanner ephemerally with
 hardening flags (`--cap-drop=ALL`, `--security-opt=no-new-privileges`,
 `--read-only` rootfs, non-root `audit` user, bind-mounted target
 read-only). See `scripts/run-audit-in-container.sh --help` for the

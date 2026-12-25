@@ -637,6 +637,107 @@ class Slim(Case):
                 py("merge-findings.py", "--final")
                 f.write_text(old) if old is not None else f.unlink()
 
+    def test_an_old_name_of_a_known_finding_is_not_given_away(self):
+        self.small()
+        self.read({**self.RAW, "severity": "CRITICAL", "description": "short"})
+        (CUR / "phase-05-sweep-1.jsonl").write_text(json.dumps(
+            finding("app", "injection", 1, "worker/job.ts", 3, "CRITICAL", "CWE-78", sfx="w1-")) + "\n")
+        (CUR / "phase-05-sweep-1.done").write_text("")
+        self.agents()
+        py("merge-findings.py")
+        py("plan-agents.py", "group")
+        self.agents()
+        kept = load("group-in-1.json")["candidates"][0]["id"]
+        self.assertNotEqual(kept, "read-1:0001")
+        self.groups({**self.CAUSE, "ids": [kept]})
+        py("merge-findings.py")
+        py("plan-agents.py", "prove")
+        self.verdicts({"id": kept, "attacked": "confirmed", "proposed_severity": "CRITICAL", "why": "yes"}, self.rated("critical"))
+        py("merge-findings.py")
+        py("finish-audit.py")
+        self.next_update({"id": kept, "status": "open"})
+        self.read({"file": "app/api/admin.ts", "line": 2, "cwe": "CWE-862", "severity": "HIGH", "title": "No admin check", "description": "d"})
+        self.agents()
+        py("merge-findings.py")
+        py("plan-agents.py", "group")
+        self.agents()
+        new = load("group-in-1.json")["candidates"][0]["id"]
+        self.groups({"title": "No admin check", "today": "high", "without_guardrail": "high", "ids": [new]})
+        py("merge-findings.py")
+        py("plan-agents.py", "prove")
+        self.verdicts({"id": new, "attacked": "refuted", "refutation_scope": "never called"}, self.rated("low"))
+        py("merge-findings.py")
+        py("finish-audit.py")
+        self.assertEqual({r["file"]: r.get("attacked") for r in rows()}, {"worker/job.ts": "confirmed", "app/api/admin.ts": "refuted"})
+
+    def found_again(self, change=None):
+        """Proved LOW in the first audit. In the next one a reader finds it again and says CRITICAL."""
+        self.sorted_run({**self.CAUSE, "ids": ["read-1:0001", "read-1:0002"]}, self.SMALLER)
+        py("plan-agents.py", "prove")
+        self.verdicts(*({"id": f"read-1:000{n}", "attacked": "confirmed", "proposed_severity": "LOW", "why": "only root"} for n in (1, 2)),
+                      self.rated("low", why="only root"))
+        py("merge-findings.py")
+        py("finish-audit.py")
+        if change:
+            change()
+        self.next_update(*({"id": f"read-1:000{n}", "status": "open"} for n in range(1, 5)))
+        self.read({**self.RAW, "severity": "CRITICAL"})
+        self.agents()
+        py("merge-findings.py", "--final")
+        out = py("plan-agents.py", "group")
+        return out, next(r for r in rows("phase-07-findings-annexed.jsonl") if r["id"] == "read-1:0001")
+
+    def test_a_new_reader_does_not_overrule_the_last_check(self):
+        out, r = self.found_again()
+        self.assertEqual((r["severity"], r["attacked"]), ("LOW", "confirmed"))
+        self.assertIn("nothing left to check", out)
+
+    def test_but_changed_code_is_checked_again(self):
+        def change():
+            f = Path("worker/job.ts")
+            text = f.read_text().splitlines()
+            text[1] += " // now for everyone"
+            f.write_text("\n".join(text) + "\n")
+        out, r = self.found_again(change)
+        self.assertEqual((r["severity"], r.get("attacked")), ("CRITICAL", None))
+        self.assertIn("start these: group-1", out)
+
+    def test_sorting_can_rate_a_combination_after_a_fix(self):
+        self.sorted_run({**self.CAUSE, "today": "low", "without_guardrail": "low", "ids": ["read-1:0001", "read-1:0002"]}, self.SMALLER)
+        py("finish-audit.py")
+        rid = next(x["id"] for x in load("root-causes.json") if x["title"] == self.CAUSE["title"])
+        self.next_update({"id": "read-1:0001", "status": "fixed"}, *({"id": f"read-1:000{n}", "status": "open"} for n in (2, 3, 4)))
+        self.read({**self.RAW, "line": 4, "severity": "MEDIUM", "title": "Second shell"})
+        self.agents()
+        py("merge-findings.py", "--final")
+        py("plan-agents.py", "group")
+        self.agents()
+        self.groups({"id": rid, "today": "critical", "without_guardrail": "critical", "ids": [c["id"] for c in load("group-in-1.json")["candidates"]]})
+        py("merge-findings.py", "--final")
+        self.assertEqual({x["id"]: x["today"] for x in load("root-causes.json")}[rid], "critical")
+
+    def test_confirmed_means_that_no_control_stops_it(self):
+        self.sorted_run(self.CAUSE, {**self.SMALLER, "ids": ["read-1:0002", "read-1:0003", "read-1:0004"]})
+        self.read({**self.RAW, "severity": "MEDIUM", "protected_by": "a token check"})
+        py("merge-findings.py", "--final")
+        py("plan-agents.py", "prove")
+        self.verdicts({"id": "read-1:0001", "attacked": "Confirmed", "why": "not on this path"}, self.rated("medium"))
+        py("merge-findings.py", "--final")
+        r = next(r for r in rows("phase-07-findings-annexed.jsonl") if r["id"] == "read-1:0001")
+        self.assertEqual((r["attacked"], r.get("protected_by")), ("confirmed", None))
+
+    def test_a_checker_that_never_answered(self):
+        self.sorted_run(self.CAUSE, {**self.SMALLER, "ids": ["read-1:0002", "read-1:0003", "read-1:0004"]})
+        py("plan-agents.py", "prove")
+        py("merge-findings.py", "--final")
+        self.assertIn("NOT CHECKED YET: 4 findings", py("finish-audit.py"))
+        self.assertIn("prove-1 has not answered", py("plan-agents.py", "prove", "--rest"))
+        self.verdicts({"id": "read-1:0001", "attacked": "disproved", "why": "x"}, {**self.rated(), "why": ""})
+        out = py("merge-findings.py", code=3)
+        self.assertIn("1 findings have no verdict", out)
+        self.assertIn("1 root causes have no entry", out)
+        py("plan-agents.py", "prove")  # an answer that says nothing leaves it unchecked
+
     def test_a_diff_proves_only_what_the_change_did(self):
         self.sorted_run(self.CAUSE, {**self.SMALLER, "ids": ["read-1:0002", "read-1:0003", "read-1:0004"]})
         py("finish-audit.py")
@@ -1255,6 +1356,25 @@ class Diff(Case):
         self.commit()
         sh("git", "checkout", "-qb", "topic")
         self.base = Path(".claude-audit/baseline.json").read_text()
+
+    def test_a_combination_does_not_overrule_the_check_of_a_change(self):
+        Path("app/api/invoices.ts").write_text(FILES["app/api/invoices.ts"] + "export async function PUT(req) {\n  return db.x.find(req)\n}\n")
+        self.commit()
+        self.update("diff", "--base", "main")
+        self.agents()
+        found = [finding("web-api", "idor", 9, "app/api/invoices.ts", 6, "MEDIUM", preconditions=["knows:any_invoice_id"],
+                         postconditions=["reads:any_invoice"]),
+                 finding("web-api", "auth", 8, "app/api/invoices.ts", 5, "LOW", "CWE-203", preconditions=[],
+                         postconditions=["knows:any_invoice_id"], title="timing leak"),
+                 finding("web-api", "auth", 9, "app/api/invoices.ts", 5, "LOW", "CWE-287", preconditions=["knows:any_invoice_id"],
+                         postconditions=["impersonate:any_user"], title="session oddity")]
+        for cat in ("idor", "auth"):
+            (CUR / f"phase-05-{cat}-web-api.diff.jsonl").write_text("".join(json.dumps(r) + "\n" for r in found if r["category"] == cat))
+        (CUR / "verdicts-1.json").write_text(json.dumps(
+            [{"id": r["id"], "attacked": "confirmed", "proposed_severity": "LOW", "why": "tiny"} for r in found]))
+        py("merge-findings.py", "--final")
+        py("finish-audit.py", "--fail-on", "HIGH")
+        self.assertEqual({r["severity"] for r in rows() if r["run_status"] == "new"}, {"LOW"})
 
     def test_review_of_a_change(self):
         Path("app/api/admin.ts").write_text("export async function POST(req) {\n  return db.users.updateAll(req.body)\n}\n")
