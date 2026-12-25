@@ -126,7 +126,7 @@ def main():
     if diff:
         out = out / "last-diff"
         if not out.is_absolute():
-            no_links(out)
+            out = Path(no_links(out))
     for src, dst in {**OUTPUTS, "findings.cyclonedx.json": "findings.cyclonedx.json"}.items():
         if src in OUTPUTS or (CUR / src).exists():  # the SBOM only when it was asked for
             write_text(out / dst, (CUR / src).read_text(encoding="utf-8"))

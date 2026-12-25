@@ -31,6 +31,7 @@ from audit_common import (AUDIT, CUR, LIB, RANK, Partitions, die, file_hash, git
                           severity, version, write_json)
 
 FULL = AUDIT / "baseline.json"
+LEGACY = "docs/security-audit-baseline.json"  # where early versions kept the committed copy
 MAX_AGE_DAYS = 90
 CONFIG_RX = re.compile(r"(^|/)(nginx|caddy|apache|httpd)[^/]*$|\.config\.\w+$|(^|/)config/|(^|/)Dockerfile|docker-compose|"
                        r"^\.github/workflows/|\.(tf|bicep|bicepparam)$|(^|/)(k8s|helm|deploy)/", re.I)
@@ -140,7 +141,7 @@ def load(required=True, ref=None):
     With `ref`, the committed copy is read from that commit: a pull request must
     not be able to dismiss its own findings.
     """
-    paths = (pruned_path(), Path("docs/security-audit-baseline.json"))
+    paths = (pruned_path(), Path(LEGACY))
     if ref:
         docs = [read_json(FULL)] if FULL.exists() and not git("ls-files", "--", str(FULL)) else []
         for p in paths:
@@ -200,7 +201,7 @@ def compare(base):
         return ([f for f in cur if f in old and old[f] != cur[f]], [f for f in cur if f not in old],
                 [f for f in old if f not in cur]), None
     head = base.get("git_head")
-    out = git("diff", "--name-status", "--no-renames", "-z", "--end-of-options", head, "--") if head else None
+    out = git("diff", "--name-status", "--no-renames", "--ignore-submodules=none", "-z", "--end-of-options", head, "--") if head else None
     if out is None:  # a v2 baseline has no file hashes
         return None, "the baseline has no file hashes and its commit is not in this clone"
     parts = [x for x in out.split("\0") if x]
@@ -239,8 +240,8 @@ def is_text(path, commit):
 
 def patch_of(commit, named):
     """The change as text. `*.py -diff` in .gitattributes would show "Binary files differ" instead."""
-    base = ["diff", "--no-renames", "--no-ext-diff", "--no-textconv"]
-    rows = [x.split("\t", 2) for x in (git(*base, "--numstat", "-z", commit, "--") or "").split("\0") if x.count("\t") == 2]
+    base = ["diff", "--no-renames", "--ignore-submodules=none", "--no-ext-diff", "--no-textconv"]
+    rows = [x.split("\t", 2) for x in (git(*base, "--numstat", "-z", commit, "--") or "").split("\0") if x.count("\t") >= 2]
     want = set(named)
     hidden = [f for a, _, f in rows if a == "-" and f in want and is_text(f, commit)]
     rest = [f for f in named if f not in set(hidden)]
@@ -256,13 +257,24 @@ def patch_of(commit, named):
 
 def baseline_edits(commit):
     """What a change does to the committed baseline. It is not applied here, but it would be after a merge."""
-    path = pruned_path()
-    if path.is_absolute() or git("diff", "--name-only", commit, "--", str(path)) in ("", None):
+    if Path(output_dir()).is_absolute():
         return None
-    def quiet(doc):
-        return {str(f.get("fingerprint")): f for k in ("decisions", "refuted_retained") for f in doc.get(k) or []}
-    old, new = (json.loads(git("show", f"{commit}:./{path}") or "{}")), read_json(path, {}) or {}
-    return sorted(set(quiet(new)) - set(quiet(old)))
+    def says(doc):
+        rows = {(f"{d.get('fingerprint')} {d.get('state')}", json.dumps(d, sort_keys=True)) for d in doc.get("decisions") or []}
+        rows |= {(f"{f.get('fingerprint')} disproved", "") for f in doc.get("refuted_retained") or []}
+        for f in doc.get("findings_carryover") or []:
+            facts = [severity(f), (f.get("lifecycle") or {}).get("state") or "open", f.get("attacked")]
+            rows.add((f"{f.get('fingerprint')} {facts[0]} {facts[1]}", json.dumps([facts, f.get("lifecycle")], sort_keys=True)))
+        return rows
+    out, touched = set(), False
+    for path in dict.fromkeys((str(pruned_path()), LEGACY)):
+        if not git("diff", "--name-only", commit, "--", path):
+            continue
+        touched = True
+        old, new = says(json.loads(git("show", f"{commit}:./{path}") or "{}")), says(read_json(path, {}) or {})
+        still = {name.split()[0] for name, _ in new}
+        out |= {name for name, _ in new - old} | {f"{name} removed" for name, _ in old - new if name.split()[0] not in still}
+    return sorted(out) if touched else None
 
 
 def changes(mode, base_ref):
@@ -278,11 +290,11 @@ def changes(mode, base_ref):
         mb = (git("merge-base", base_ref, "HEAD") or "").strip()
         if not mb:
             die(f"no common history with {base_ref}; fetch more commits (fetch-depth: 0)")
-        own = git("diff", "--name-only", "-z", mb, "HEAD", "--", f":(icase){AUDIT}")
+        own = git("diff", "--name-only", "--diff-filter=d", "-z", mb, "HEAD", "--", f":(icase){AUDIT}")
         if own is None or own:
             die(f"this change edits the audit's own settings or state ({(own or 'unknown').split(chr(0))[0]}), so it could pass its own check. "
                 f"A person has to look at that part; bring it in separately")
-        names = [x for x in (git("diff", "--name-status", "--no-renames", "-z", mb, "--") or "").split("\0") if x]
+        names = [x for x in (git("diff", "--name-status", "--no-renames", "--ignore-submodules=none", "-z", mb, "--") or "").split("\0") if x]
         pairs = list(zip(names[::2], names[1::2]))
         # files not committed yet are part of the change too
         fresh = [f for f in (git("ls-files", "-z", "--others", "--exclude-standard") or "").split("\0")
@@ -381,7 +393,7 @@ def changes(mode, base_ref):
     print(f"{len(changed)} changed, {len(added)} new, {len(removed)} removed files in {len(areas)} areas | "
           f"{len(shared)} shared controls | {sum(bool(k['recheck']) for k in known)} of {len(known)} known findings to recheck")
     if doc.get("baseline_edits") is not None:
-        print(f"note: this change edits the committed baseline, with {len(doc['baseline_edits'])} new decisions. They do not count here, "
+        print(f"note: this change edits the committed baseline, with {len(doc['baseline_edits'])} changes to findings or decisions. They do not count here, "
               f"but they will after a merge: a person should confirm them")
     if doc.get("advice"):
         print(f"note: {doc['advice']}; consider a full audit")

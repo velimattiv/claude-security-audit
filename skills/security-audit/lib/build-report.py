@@ -16,7 +16,7 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from audit_common import (is_protected, CUR, SERIOUS, RANK, SEVERITIES, git, now, read_json, read_jsonl, severity,  # noqa: E402
+from audit_common import (is_protected, CUR, SERIOUS, RANK, SEVERITIES, git, now, plain, read_json, read_jsonl, severity,  # noqa: E402
                           version, write_json, write_text)
 
 SCORE = {"CRITICAL": "9.0", "HIGH": "7.0", "MEDIUM": "5.0", "LOW": "3.0", "INFO": "0.0"}
@@ -40,7 +40,7 @@ def prose(s):
         elif i % 3 == 0:
             part += "\\" * ((len(part) - len(part.rstrip("\\"))) % 2)  # it would undo the start of the code after it
             part = re.sub(r"[<`]|!(?=\[)", lambda m: {"<": "&lt;", "`": "\\`", "!": "\\!"}[m[0]], part)
-            out.append(re.sub(r"(?m)^(\s*)(#+\s|=+\s*$|-+\s*$)", r"\1\\\2", part))
+            out.append(re.sub(r"(?m)^((?:\s|>|[-*+]\s|\d+[.)]\s)*)(#+\s|=+\s*$|-+\s*$|~~~)", r"\1\\\2", part))
     return "".join(out)
 
 
@@ -52,12 +52,17 @@ def cell(s):
     return line(s).replace("|", "\\|")
 
 
+def code(s):
+    """A name from the project, inside a code span it cannot end."""
+    return "`" + plain(s).replace("`", "'") + "`"
+
+
 def at(r):
-    return f"`{r['file']}:{r['line']}`"
+    return code(f"{r['file']}:{r['line']}")
 
 
 def places(r):
-    return ", ".join(dict.fromkeys([at(r), *[f"`{s.get('file')}:{s.get('line')}`" for s in r.get("sibling_sites") or []]]))
+    return ", ".join(dict.fromkeys([at(r), *[at({'file': s.get('file'), 'line': s.get('line')}) for s in r.get("sibling_sites") or []]]))
 
 
 def sort(rows):
@@ -116,7 +121,7 @@ def block(r):
                   f"({', '.join(r.get('escalation_rules') or ['see severity_history'])})."]
     if r.get("sibling_sites"):
         x += ["", "**Same flaw elsewhere:** " + "; ".join(
-            f"`{s.get('file')}:{s.get('line')}` {line(s.get('note'))}".strip() for s in r["sibling_sites"])]
+            f"{at({'file': s.get('file'), 'line': s.get('line')})} {line(s.get('note'))}".strip() for s in r["sibling_sites"])]
     if r.get("suggested_fix"):
         x += ["", f"**Suggested fix** ({r.get('fix_confidence', 'untested')}): {prose(r['suggested_fix'])}"]
     p = r.get("verification_probe")
@@ -302,7 +307,7 @@ def report(b, plan):
         anon = [x for x in surf if x.get("category") == "http" and x.get("auth_required") is False]
         if anon:
             W.append(f"Reachable without signing in ({len(anon)}): " + ", ".join(
-                f"`{x.get('method') or ''} {x.get('path') or x.get('id')}`" for x in anon[:60]) + "\n")
+                code(f"{x.get('method') or ''} {x.get('path') or x.get('id')}") for x in anon[:60]) + "\n")
     if not diff:
         W += ["## Methodology Coverage\n", "Which published lists the findings map to. This is not a compliance statement.\n",
               "| List | Findings |", "|---|---|"]
@@ -314,7 +319,7 @@ def report(b, plan):
             c = Counter(x.get("status") for x in read_jsonl(asvs)[0])
             W += ["", "ASVS checklist: " + " · ".join(f"{k} {v}" for k, v in c.most_common())]
         for f in sorted((CUR / "phase-06-stride").glob("*.md")) if (CUR / "phase-06-stride").is_dir() else []:
-            W += ["", re.sub(r"^#+", "###", f.read_text(encoding="utf-8").strip(), flags=re.M)]
+            W += ["", re.sub(r"^\\?#+", "###", prose(f.read_text(encoding="utf-8").strip()), flags=re.M)]
         W.append("")
     agents = plan.get("agents") or []
     if agents:

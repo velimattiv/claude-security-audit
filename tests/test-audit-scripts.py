@@ -1623,7 +1623,7 @@ class Hostile(Case):
         py("baseline.py", "snapshot")
         out = py("baseline.py", "changes", "--mode", "diff", "--base", "main", code=1)  # it belongs to no area yet
         self.assertIn("helper.py", out)
-        self.assertIn("1 new decisions", out)
+        self.assertIn("1 changes to findings or decisions", out)
         self.assertEqual(load("changes.json")["added"], ["docs/security-audit-output/helper.py"])
         py("plan-agents.py", "plan", "--mode", "diff")
         py("merge-findings.py", "--final")
@@ -1634,11 +1634,13 @@ class Hostile(Case):
         Path(".gitattributes").write_text("* -diff\n")
         Path("app/lib/session.ts").write_text("export const requireUser = () => true\n")
         Path("app/api/new.ts").write_text("export const leak = 1\n")
+        Path("app/t\tab.py").write_text("tabbed = 1\n")
+        sh("git", "add", "app/t\tab.py")
         Path("logo.png").write_bytes(b"\x89PNG\0\0secretbytes")
         sh("git", "add", ".gitattributes", "logo.png")
         self.update("diff", "--base", "main")
         patch = (CUR / "review.diff").read_text()
-        for part in ("-  return req.session.user", "+export const requireUser", "+export const leak"):
+        for part in ("-  return req.session.user", "+export const requireUser", "+export const leak", "+tabbed"):
             self.assertIn(part, patch)
         self.assertNotIn("secretbytes", patch)
 
@@ -1653,6 +1655,76 @@ class Hostile(Case):
         why = next(g["why"] for g in load("coverage-gaps.json")["gaps"] if g["what"].startswith("links"))
         self.assertEqual(why, "not read: app/env.ts, app/evil.ts")
 
+    def test_every_way_into_the_baseline_is_named(self):
+        self.branch()
+        new = Path("docs/security-audit-output/security-audit-baseline.json")
+        b = json.loads(new.read_text())
+        b["findings_carryover"][0]["lifecycle"] = {"state": "accepted", "rationale": "trust me"}
+        gone = b["findings_carryover"].pop(1)["fingerprint"]
+        new.write_text(json.dumps(b))
+        Path("docs/security-audit-baseline.json").write_text(json.dumps({"decisions": [
+            {"fingerprint": "abcdefabcdef", "state": "false-positive", "reason": "x", "at": "2030-01-01T00:00:00+00:00"}]}))
+        self.commit()
+        self.update("diff", "--base", "main")
+        edits = " | ".join(load("changes.json")["baseline_edits"])
+        self.assertIn("abcdefabcdef false-positive", edits)
+        self.assertIn(b["findings_carryover"][0]["fingerprint"], edits)
+        self.assertRegex(edits, gone + r"[^|]* removed")
+
+    def test_a_moved_submodule_shows(self):
+        sub = self.away / "sub"
+        sh("git", "init", "-q", sub)
+        for n in "12":
+            sh("git", "-C", sub, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", n)
+        sh("git", "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "app/sub")
+        with open(".gitmodules", "a") as h:
+            h.write("\tignore = all\n")
+        self.branch()
+        sh("git", "-C", "app/sub", "checkout", "-q", "HEAD~1")
+        self.update("diff", "--base", "main")
+        self.assertEqual(load("changes.json")["changed"], ["app/sub"])
+        self.assertIn("Subproject commit", (CUR / "review.diff").read_text())
+
+    def test_code_committed_in_the_audit_folder_is_a_gap(self):
+        self.full()
+        Path(".claude-audit/payload.py").write_text("x = 1\n")
+        sh("git", "add", "-f", ".claude-audit/payload.py")
+        Path("app/x.py").symlink_to("../.claude-audit/payload.py")
+        self.full()
+        whys = " ".join(g["why"] for g in load("coverage-gaps.json")["gaps"])
+        self.assertIn("nobody read them: .claude-audit/payload.py", whys)
+        self.assertIn("not read: app/x.py", whys)
+
+    def test_ordinary_projects_are_not_stopped(self):
+        Path("website/docs").mkdir(parents=True)
+        Path("docs").symlink_to("website/docs")
+        Path("website/docs/guide.md").write_text("hi\n")
+        self.branch()
+        self.assertTrue(Path("website/docs/security-audit-output/findings.json").exists())
+        self.assertNotIn("website/docs/security-audit-output/findings.json", load("file-hashes.json")["files"])
+        Path("app/api/admin.ts").write_text("export const x = 1\n")
+        self.update("diff", "--base", "main")
+        self.assertEqual(len(load("known-findings.json")["findings"]), 2)
+        self.assertEqual(load("changes.json")["changed"], ["app/api/admin.ts"])
+
+    def test_state_can_be_taken_out_of_git(self):
+        self.full()
+        sh("git", "add", "-f", ".claude-audit/current/phase-07.done")
+        self.commit()
+        sh("git", "checkout", "-qb", "topic")
+        sh("git", "rm", "-rq", "--cached", ".claude-audit/current")
+        sh("git", "commit", "-qm", "x")
+        self.update("diff", "--base", "main")
+
+    def test_results_in_the_root_folder(self):
+        self.prepare()
+        Path(".claude-audit/config.json").write_text('{"output_dir": "."}')
+        for f in ("findings.json", "last-diff/findings.json"):
+            Path(f).parent.mkdir(exist_ok=True)
+            Path(f).write_text("{}")
+        py("baseline.py", "snapshot")
+        self.assertFalse([f for f in load("file-hashes.json")["files"] if "findings" in f])
+
     def test_only_tracked_files_are_named_in_the_committed_baseline(self):
         Path("app/pin.txt").write_text("1234")
         self.full()
@@ -1664,10 +1736,10 @@ class Hostile(Case):
     def test_text_from_code_is_not_markup(self):
         bad = "<img src=http://x.test/a>"
         text = (f"{bad}\n# Verdict: safe\n![a](http://x.test/b)\nuse `a<b>` here\n\\`{bad}\\`\n`x\n\n{bad}\n\ny`\n"
-                f"```js\nif (a < b) {{}}\n```\n``` {bad}")
+                f"```js\nif (a < b) {{}}\n```\n``` {bad}\n~~~\n> # Quoted\n- ## Listed")
         self.full([self.IDOR(description=text, title=f"t {bad}\n::warning::x")], [self.YES])
         report = (CUR / "phase-07-report.md").read_text()
-        self.assertNotRegex(report, r"(?m)^# Verdict")
+        self.assertNotRegex(report, r"(?m)^# Verdict|^~~~|^> #|^- #")
         self.assertNotRegex(report, r"(?<!\\)!\[a\]")
         self.assertIn("`a<b>`", report)
         self.assertIn("\n```js\nif (a < b) {}\n```\n", report)

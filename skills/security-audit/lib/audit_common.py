@@ -144,7 +144,7 @@ def own_output(path):
         return True
     folder, name = os.path.split(path)
     out = output_dir()
-    return name in RESULTS and os.path.normpath(folder or ".") in (out, os.path.join(out, "last-diff"), "docs")
+    return name in RESULTS and os.path.normpath(folder or ".") in (out, os.path.normpath(os.path.join(out, "last-diff")), "docs")
 
 
 def listed():
@@ -170,7 +170,7 @@ def stray_links():
     if not links:
         return []
     root = os.path.realpath(".")
-    files = {os.path.join(root, f) for f in paths if not os.path.islink(f)}
+    files = {os.path.join(root, f) for f in paths if not os.path.islink(f) and not f.startswith(f"{AUDIT}/")}
     inside = lambda f: any(x == f or x.startswith(f + os.sep) for x in files)  # noqa: E731
     return [f for f in links if not inside(os.path.realpath(f))]
 
@@ -200,18 +200,19 @@ def output_dir():
             die(f"the committed .claude-audit/config.json sends the results to {out}, outside this repository. If you want that, "
                 f"take the file out of git: git rm --cached .claude-audit/config.json")
         return out
-    out = os.path.relpath(full, root)
-    no_links(out)
-    return out
+    return no_links(os.path.relpath(full, root))
 
 
 def no_links(path):
-    """Stop when a folder on the way is a link: what is written there would land somewhere else."""
-    at = ""
+    """The real folder behind a path. Stop when a link on the way leads out of the project, or into git's or our own files."""
+    at, root = "", os.path.realpath(".")
     for part in Path(path).parts:
         at = os.path.join(at, part)
         if os.path.islink(at):
-            die(f"{at} is a link. The audit does not write through links; pass another folder with `output:`")
+            real = os.path.relpath(os.path.realpath(at), root)
+            if real.split(os.sep)[0].lower() in ("..", ".git", str(AUDIT)):
+                die(f"{at} is a link that leads out of the project. The audit does not write there; pass another folder with `output:`")
+    return os.path.relpath(os.path.realpath(path), root)
 
 
 def guard():
