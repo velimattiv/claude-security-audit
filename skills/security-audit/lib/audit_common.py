@@ -18,6 +18,7 @@ AUDIT = Path(".claude-audit")
 CUR = AUDIT / "current"
 SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"]
 RANK = {s: len(SEVERITIES) - i for i, s in enumerate(SEVERITIES)}
+VERDICTS = {"confirmed": 3, "partial": 2, "unsure": 1, "refuted": 0}  # the strongest wins
 SCALE = [s.lower() for s in SEVERITIES[:4]]  # ratings of a root cause
 SERIOUS = {"critical", "high"}
 

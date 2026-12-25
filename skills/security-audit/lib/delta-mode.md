@@ -38,6 +38,14 @@ dependencies are news.
 | nothing, although it was due | stays open, and a gap |
 | not due, because nothing near it changed | stays open |
 
+A reader can find a known flaw again and rate it higher:
+
+| | Its file did not change | Its file changed |
+|---|---|---|
+| checked before | keeps its rating, and the disagreement is a gap | sorted again, and proved if serious |
+| never checked | sorted again, and proved if serious | sorted again, and proved if serious |
+| accepted | stays accepted, and a gap | the same, or open again if its own line changed |
+
 **Silence never closes a finding.** Accepted ones stay accepted until their date,
 unless the flagged line changed. When a reviewer now rates one higher, it stays
 accepted and the report asks for a new decision. False positives stay dismissed as

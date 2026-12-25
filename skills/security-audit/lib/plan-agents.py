@@ -43,7 +43,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from audit_common import (AUDIT, CUR, SERIOUS, SKILL, SMALL_LOC, Partitions, config, count_lines, die, is_protected, norm_path,  # noqa: E402
+from audit_common import (VERDICTS, AUDIT, CUR, SERIOUS, SKILL, SMALL_LOC, Partitions, config, count_lines, die, is_protected, norm_path,  # noqa: E402
                           now, read_json, read_jsonl, read_loose, repo_files, reviewable, risk_score, write_json, write_text)
 
 PLAN = CUR / "agent-plan.json"
@@ -657,7 +657,8 @@ def prove(plan, rest):
             print(f"note: prove-{n} has not answered; if it is not running, start it again")
             given |= asked
         else:
-            given |= asked & {str(v.get("id")) for v in read_loose(CUR / f"verdicts-{n}.json")[0] if v.get("attacked")}
+            given |= asked & {str(v.get("id")) for v in read_loose(CUR / f"verdicts-{n}.json")[0]
+                              if str(v.get("attacked")).strip().lower() in VERDICTS}
     for x, mine in unchecked(rest):
         mine = [r for r in mine if r["id"] not in given]
         for i in range(0, len(mine), PROVE_SIZE):

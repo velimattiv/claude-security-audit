@@ -467,9 +467,9 @@ class Slim(Case):
         py("merge-findings.py")
         py("finish-audit.py")
 
-    def next_update(self, *known):
+    def next_update(self, *known, touch="worker/job.ts"):
         self.commit()
-        with open("worker/job.ts", "a") as f:
+        with open(touch, "a") as f:
             f.write("export function more(x) { return exec(x) }\n")
         shutil.rmtree(CUR)
         CUR.mkdir()
@@ -670,37 +670,67 @@ class Slim(Case):
         py("finish-audit.py")
         self.assertEqual({r["file"]: r.get("attacked") for r in rows()}, {"worker/job.ts": "confirmed", "app/api/admin.ts": "refuted"})
 
-    def found_again(self, change=None):
-        """Proved LOW in the first audit. In the next one a reader finds it again and says CRITICAL."""
-        self.sorted_run({**self.CAUSE, "ids": ["read-1:0001", "read-1:0002"]}, self.SMALLER)
-        py("plan-agents.py", "prove")
-        self.verdicts(*({"id": f"read-1:000{n}", "attacked": "confirmed", "proposed_severity": "LOW", "why": "only root"} for n in (1, 2)),
-                      self.rated("low", why="only root"))
+    def found_again(self, code, checked=True, accepted=False, says="CRITICAL"):
+        """LOW in the first audit. In the next one a reader finds it again. Returns it, and how it was sorted."""
+        self.sorted_run({**self.CAUSE, "today": "low", "without_guardrail": "high", "ids": ["read-1:0001", "read-1:0002"]}, self.SMALLER)
+        if checked:
+            py("plan-agents.py", "prove")
+            self.verdicts(*({"id": f"read-1:000{n}", "attacked": "confirmed", "proposed_severity": "LOW", "why": "only root"}
+                            for n in (1, 2)), self.rated("low", why="only root"))
         py("merge-findings.py")
         py("finish-audit.py")
-        if change:
-            change()
-        self.next_update(*({"id": f"read-1:000{n}", "status": "open"} for n in range(1, 5)))
-        self.read({**self.RAW, "severity": "CRITICAL"})
-        self.agents()
-        py("merge-findings.py", "--final")
-        out = py("plan-agents.py", "group")
-        return out, next(r for r in rows("phase-07-findings-annexed.jsonl") if r["id"] == "read-1:0001")
-
-    def test_a_new_reader_does_not_overrule_the_last_check(self):
-        out, r = self.found_again()
-        self.assertEqual((r["severity"], r["attacked"]), ("LOW", "confirmed"))
-        self.assertIn("nothing left to check", out)
-
-    def test_but_changed_code_is_checked_again(self):
-        def change():
+        before = next(r["severity"] for r in rows() if r["id"] == "read-1:0001")
+        self.assertEqual(before, "LOW")
+        if accepted:
+            py("baseline.py", "decide", "--id", "read-1:0001", "--state", "accepted", "--reason", "fine")
+        if code == "line":
             f = Path("worker/job.ts")
             text = f.read_text().splitlines()
             text[1] += " // now for everyone"
             f.write_text("\n".join(text) + "\n")
-        out, r = self.found_again(change)
-        self.assertEqual((r["severity"], r.get("attacked")), ("CRITICAL", None))
-        self.assertIn("start these: group-1", out)
+        self.next_update(*({"id": f"read-1:000{n}", "status": "open"} for n in range(1, 5)),
+                         touch="app/api/admin.ts" if code == "same" else "worker/job.ts")
+        self.read({**self.RAW, "severity": says})
+        self.agents()
+        py("merge-findings.py", "--final")
+        again = "start these: group-1" in py("plan-agents.py", "group")
+        r = next(r for r in rows("phase-07-findings-annexed.jsonl") if r["id"] == "read-1:0001")
+        disagree = any("rates it CRITICAL" in str(g) or "now says CRITICAL" in str(g) for g in load("coverage-gaps.json")["gaps"])
+        return r["severity"], r.get("attacked"), r["run_status"], again, disagree
+
+    def test_a_known_flaw_found_again_at_another_rating(self):
+        yes, new = "confirmed", ("CRITICAL", None, "open", True, False)
+        for args, want in ((("same",), ("LOW", yes, "open", False, True)),  # both ratings are told
+                           (("file",), new),  # the control in front of it can be gone
+                           (("line",), new),
+                           (("same", False), new),
+                           (("file", False), new),
+                           (("line", False), new),
+                           (("file", True, False, "LOW"), ("LOW", yes, "open", False, False)),
+                           (("line", True, False, "LOW"), ("LOW", yes, "open", False, False)),
+                           (("same", True, True), ("LOW", yes, "accepted", False, True)),
+                           (("file", True, True), ("LOW", yes, "accepted", False, True)),
+                           (("file", False, True), ("LOW", None, "accepted", False, True)),
+                           (("line", True, True), ("CRITICAL", None, "reopened", True, False))):
+            with self.subTest(args=args):
+                self.tearDown()
+                self.setUp()
+                self.assertEqual(self.found_again(*args), want)
+
+    def test_what_got_worse_is_proved_again(self):
+        self.found_again("file")
+        self.agents()
+        rid = next(x["id"] for x in load("group-in-1.json")["root_causes"])
+        self.groups({"id": rid, "title": self.CAUSE["title"], "today": "critical", "without_guardrail": "critical",
+                     "ids": [c["id"] for c in load("group-in-1.json")["candidates"]]})
+        py("merge-findings.py", "--final")
+        py("plan-agents.py", "prove")
+        self.assertIn("read-1:0001", [c["id"] for c in load("prove-in-1.json")["candidates"]])
+        self.verdicts({"id": "read-1:0001", "attacked": "confirmed", "proposed_severity": "HIGH", "why": "staff"}, self.rated("high"))
+        py("merge-findings.py", "--final")
+        py("finish-audit.py")
+        sev, causes = self.ratings()
+        self.assertEqual((sev["read-1:0001"], causes[self.CAUSE["title"]]), ("HIGH", "high"))
 
     def test_sorting_can_rate_a_combination_after_a_fix(self):
         self.sorted_run({**self.CAUSE, "today": "low", "without_guardrail": "low", "ids": ["read-1:0001", "read-1:0002"]}, self.SMALLER)
@@ -736,7 +766,8 @@ class Slim(Case):
         out = py("merge-findings.py", code=3)
         self.assertIn("1 findings have no verdict", out)
         self.assertIn("1 root causes have no entry", out)
-        py("plan-agents.py", "prove")  # an answer that says nothing leaves it unchecked
+        py("merge-findings.py", "--final")
+        self.assertIn("start these", py("plan-agents.py", "prove"))  # an answer that says nothing leaves it unchecked
 
     def test_a_diff_proves_only_what_the_change_did(self):
         self.sorted_run(self.CAUSE, {**self.SMALLER, "ids": ["read-1:0002", "read-1:0003", "read-1:0004"]})

@@ -24,7 +24,7 @@ from collections import defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from audit_common import (CUR, LIB, RANK, SCALE, SEVERITIES, Partitions, file_lines, fingerprint, git, identity, is_protected, line_hash, load_sibling,  # noqa: E402
+from audit_common import (VERDICTS, CUR, LIB, RANK, SCALE, SEVERITIES, Partitions, file_lines, fingerprint, git, identity, is_protected, line_hash, load_sibling,  # noqa: E402
                           norm_path, now, read_json, read_jsonl, read_loose, write_json, write_jsonl)
 
 NEEDED = ("id", "severity", "category", "partition", "file", "line", "cwe", "title")
@@ -42,12 +42,16 @@ def same_code(f, line=None):
     return any(line is None or abs(n - line) <= 2 for n in hits)
 
 
+def same_file(base, f):
+    """Is the whole file as it was? The control in front of a flaw mostly sits on another line."""
+    now_ = ((read_json(CUR / "file-hashes.json", {}) or {}).get("files") or {}).get(f.get("file"))
+    return now_ is not None and now_ == (base.get("files") or {}).get(f.get("file"))
+
+
 def hash_at(row, line=None):
     lines, n = file_lines(row.get("file")), line or row.get("line") or 0
     return line_hash(lines[n - 1]) if 0 < n <= len(lines) else None
 
-
-VERDICTS = {"confirmed": 3, "partial": 2, "unsure": 1, "refuted": 0}  # the strongest wins
 
 
 class Merge:
@@ -503,16 +507,22 @@ class Merge:
                     cur["id"] = f["id"]
                 cur["fingerprint"], cur["run_status"] = fp, "open"
                 cur["first_seen_at"] = f.get("first_seen_at") or base.get("created_at")
-                higher, lost = RANK[cur["severity"]] > RANK[sev], f.get("protected_by") and not cur.get("protected_by")
-                if cur.get("attacked"):
-                    cur.setdefault("root_cause", f.get("root_cause"))
-                elif f.get("attacked") not in ("confirmed", "partial"):  # nobody checked it yet
-                    cur.setdefault("root_cause", f.get("root_cause"))
-                elif not lost and (unchanged or not higher):  # the check still holds, and so does its rating
-                    cur.update(attacked=f["attacked"], severity=sev, root_cause=f.get("root_cause"))
+                worsened = False
+                said_now, lost = cur["severity"], f.get("protected_by") and not cur.get("protected_by")
+                higher, was_checked = RANK[said_now] > RANK[sev], f.get("attacked") in ("confirmed", "partial")
+                keep = accepted and unchanged  # a decision stands until its code changes
+                if was_checked and not cur.get("attacked") and (keep or not lost and (not higher or same_file(base, f))):
+                    cur.update(attacked=f["attacked"], severity=sev)  # the check still holds, and so does its rating
                     if f.get("confidence") == "POSSIBLE":
                         cur["confidence"] = "POSSIBLE"
-                # otherwise what was checked has changed: it is sorted and proved again
+                    if higher and not keep:  # neither side is dropped without a word
+                        self.gap(f"rating of {f.get('id') or fp}", f"a reader now says {said_now}. It stays {sev}, as checked before, because "
+                                 f"{cur['file']} has not changed. Look at it if a control in another file has")
+                if cur.get("attacked") or keep or not (higher or lost):
+                    cur.setdefault("root_cause", f.get("root_cause"))
+                elif diff and higher and not same_file(base, f):
+                    worsened = True  # this change did it
+                # otherwise it can be worse than it was: it is sorted again, by an agent that reads the code, and proved if serious
                 if not cur.get("root_cause"):
                     cur.pop("root_cause", None)
                 cur["severity_history"] = (f.get("severity_history") or []) + (cur.get("severity_history") or [])
@@ -520,10 +530,11 @@ class Merge:
                     cur["severity"] = sev  # a lower rating needs a reason, and nobody gave one
                 if accepted and unchanged:
                     cur["run_status"], cur["lifecycle"] = "accepted", f["lifecycle"]
-                    if RANK[cur["severity"]] > RANK[sev]:  # reviewers differ, so this alone does not undo a decision
+                    cur["severity"] = sev if higher else cur["severity"]
+                    if higher:  # reviewers differ, so this alone does not undo a decision
                         self.gap(f"accepted finding {f.get('id') or fp}",
-                                 f"accepted as {sev}, but a reviewer now rates it {cur['severity']}: decide again")
-                elif accepted or expired or f.get("protected_by") and not cur.get("protected_by"):
+                                 f"accepted as {sev}, but a reviewer now rates it {said_now}: decide again")
+                elif accepted or expired or worsened or f.get("protected_by") and not cur.get("protected_by"):
                     # the code changed, the date passed, or the control in front of it is gone
                     cur["run_status"] = "reopened"
                 continue
@@ -630,16 +641,15 @@ class Merge:
                     placed.add(id(r))
                     r["root_cause"] = rid
 
-        # who checked its findings may correct the rating, with a reason. A big cause has several checkers: all must agree to lower it
-        asked, answers, handed = defaultdict(int), defaultdict(list), set()
+        # who checked its findings may correct the rating, with a reason. A big cause can have several checkers: the worst answer counts,
+        # and so does every finding that none of them saw
+        answers, handed, verdicts = defaultdict(list), set(), self.verdict_files()
+        spoke = {(f.stem.removeprefix("verdicts-"), v["id"]) for f, entries in verdicts for v in entries}
         for f in CUR.glob("prove-in-*.json"):
-            doc = read_json(f)
-            if not self.said(CUR / f"verdicts-{f.stem.removeprefix('prove-in-')}.json"):
-                continue  # it never answered
-            handed |= {id(by[c["id"]]) for c in doc["candidates"] if c["id"] in by}
-            for x in doc["root_causes"]:
-                asked[x["id"]] += 1
-        for f, entries in self.verdict_files():
+            for x in read_json(f)["root_causes"]:
+                if (f.stem.removeprefix("prove-in-"), x["id"]) in spoke:
+                    handed |= {id(by[r["id"]]) for r in x["findings"] if r["id"] in by}
+        for f, entries in verdicts:
             for v in entries:
                 if v["id"] in roots:
                     answers[v["id"]].append((v["proposed_severity"].lower(), str(v["why"])[:300]))
@@ -665,13 +675,11 @@ class Merge:
                     and not baseline.is_accepted(f)]
             refuted = [r for r in rows if r.get("root_cause") == x["id"] and r.get("attacked") == "refuted" and r["id"] in self.heard]
             told = answers.get(x["id"]) or []
-            if told and len(told) >= asked[x["id"]]:
+            if told:
                 got, why = min(told, key=lambda t: SCALE.index(t[0]))
                 got = worse(got, worst([r for r in todo if id(r) not in handed]))  # what nobody showed the checker still counts
                 if got != x["today"]:
                     x["today"], x["rerated"] = got, why
-            elif told:
-                x["today"] = worse(x["today"], *(t[0] for t in told))
             elif gone or refuted or todo and x["id"] in weighed and len(own) == len(todo):
                 left = worst(todo or mine)
                 if gone and not refuted and len(own) < len(todo):  # sorting saw what is left, and can rate a combination higher
