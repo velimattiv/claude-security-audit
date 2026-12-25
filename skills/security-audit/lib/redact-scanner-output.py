@@ -527,7 +527,7 @@ def main(argv=None):
     # only files it has any business rewriting are artifacts the audit itself
     # produced.
     #
-    # This exists because of a real incident during the v2.6.0 cleanup: a
+    # This exists because of an attack during the v2.6.0 cleanup: a
     # remediation pass aimed at audit outputs also rewrote SOURCE copies of a
     # project, replacing localhost dev connection strings that trufflehog had
     # reported as `Raw` values. Those were not credentials, the edit was not

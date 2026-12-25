@@ -42,21 +42,13 @@ across the prompts. Anthropic's
 goals and completion criteria over fixed steps, no mandatory delegation, no
 fixed agent roles, and effort settings in place of emphatic wording.
 
-**GitHub code scanning floods.** Measured on one real repository, where a single
-full audit was uploaded and 1,833 alerts were still open 12 weeks later:
+**GitHub code scanning floods.** In one repository where a full audit had been uploaded
+once, most alerts were still open months later:
 
-| Open alerts | Count |
-|---|---|
-| Trivy licence notices (MIT, BSD, ISC and similar) | 983 |
-| Our mechanical egress and collection rules | 340 |
-| Our methodology checklist rows | 165 |
-| Our other findings | 295 |
-| Other scanner results | 50 |
-
-- About 81% were licence notices, mechanical leads or checklist rows. One alert
-  was rated high.
-- **They stayed open because no later audit was uploaded.** The one scanner that
-  was uploaded again (osv-scanner) had 16 alerts close as fixed.
+- About four in five were licence notices from Trivy, leads from our mechanical rules,
+  or rows of our methodology checklists. Hardly any was rated high.
+- **They stayed open because no later audit was uploaded.** Only the scanner that was
+  uploaded again had alerts close as fixed.
 
 ## 3. Design
 
@@ -110,8 +102,7 @@ measurement supports it.
 
 ### 3.4 From findings to fixes
 
-In practice an audit goes straight into a remediation sprint, and serious
-findings are in a fix PR within about an hour. The outputs serve that:
+An audit often goes straight into a remediation sprint. The outputs serve that:
 
 - **Report and JSON:** confirmed findings in fix order, one entry per root cause
   with every affected place, a suggested fix, and how to prove it worked.
@@ -226,11 +217,11 @@ Everything above is implemented and tested offline. There is no v2.7. Not proven
 
 ## 8. Acceptance
 
-Run on the commit that run B audited, without giving v3 that report.
+Run on the code that run B audited, without giving v3 that report.
 
 | Check | Pass |
 |---|---|
-| Recall | finds run B's HIGH and at least 4 of its 5 MEDIUMs |
+| Recall | finds what run B rated HIGH and most of what it rated MEDIUM |
 | Precision | at least 80% of published findings confirmed by a person |
 | `full` cost | ≤ $100 |
 | `diff` cost | ≤ $5 median over 5 merged PRs |

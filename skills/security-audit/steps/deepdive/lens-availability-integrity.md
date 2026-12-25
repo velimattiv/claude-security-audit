@@ -22,24 +22,23 @@ are `reads:*` and `escalates:admin`, personas are defined by what they can
 *see*. A whole class of attack path has no confidentiality component at all,
 discloses nothing, raises no error, and therefore matches nothing.
 
-The calibrated run missed a HIGH of exactly this shape:
+For example:
 
-> An **uncapped provisioning call** lets a *developer* — an already-trusted,
-> already-authenticated principal — mint more than 500 empty instances. A
-> downstream reconciliation performs a **fixed-size 500-row scan**. The 500
-> empty instances displace every real one from that window. The result is an
-> estate-wide **silent attribution stop**: nothing is disclosed, nothing
+> An operation that creates records has **no limit**, and any signed-in user may
+> call it. A job later performs a **fixed-size scan** of the first page of them.
+> Enough empty records push every real one out of that page. The result is a
+> **report that silently leaves things out**: nothing is disclosed, nothing
 > errors, no alert fires, and the data simply stops being correct.
 
 Three properties make this invisible to the rest of the catalogue, and each is
 a rule below:
 
-1. **The attacker is authorised.** The provisioning call is one the principal
+1. **The attacker is authorised.** The creating call is one the principal
    is *supposed* to be able to make. There is no missing gate to find, so the
    auth lens does not fire. What is missing is a **bound**.
 2. **The damage lands somewhere else.** The defective call site and the
    damaged behaviour are in different files, often different services, and the
-   link between them is a constant (`LIMIT 500`) that reads as an
+   link between them is a constant (a `LIMIT`) that reads as an
    implementation detail rather than a security boundary.
 3. **The failure is silent by construction.** A resource-exhaustion bug that
    throws is an incident someone investigates. One that quietly truncates is a
@@ -130,7 +129,7 @@ starve everyone else's. Same shape, no row bound required.
 
 ### 5. Integrity variant — the record completes, but wrong
 
-Where §3's consumer *writes* a derived record (an attribution table, a billing
+Where §3's consumer *writes* a derived record (a report table, a billing
 roll-up, a reconciliation ledger, a compliance export), truncation does not
 just delay work — it produces a **wrong record that downstream systems trust**.
 Rate this above the availability variant and tag `corrupts:`, not `denies:`.
@@ -185,8 +184,8 @@ The two halves tag like this:
 
 // The bounded consumer
 "preconditions":  ["writes:any_instance"],
-"postconditions": ["denies:any_attribution_processing",
-                   "corrupts:any_attribution_record"]
+"postconditions": ["denies:any_billing_processing",
+                   "corrupts:any_billing_record"]
 ```
 
 `writes:any_<e>` is the join. Tag it on the creation finding even when that
@@ -195,7 +194,7 @@ and an untagged creation site makes the composed path invisible, which is
 exactly how this class went unfiled.
 
 Then check `capability_lexicon.crown_jewels` (Phase 0 §0.14): if the damaged
-record is a system of record for an estate-wide process, `denies:` /
+record is a system of record for a company-wide process, `denies:` /
 `corrupts:` on it should be a crown jewel, and rule R3 will rate the composed
 path without anyone having to argue for it.
 

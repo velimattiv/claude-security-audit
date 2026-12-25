@@ -4,7 +4,7 @@
     "orm": "drizzle",
     "schema_files": ["server/db/schema.ts"],
     "entities": [
-      { "name": "Deck", "id": "Deck", "owner_cols": ["ownerId"], "pii_cols": [] },
+      { "name": "Album", "id": "Album", "owner_cols": ["ownerId"], "pii_cols": [] },
       { "name": "User", "id": "User", "owner_cols": ["id"], "pii_cols": ["email"] },
       { "name": "Product", "id": "Product", "owner_cols": [], "pii_cols": [] }
     ]
@@ -18,6 +18,6 @@
       "authenticated_user": ["authenticated"]
     },
     "unprivileged": ["anonymous", "lowest_tier_user"],
-    "crown_jewels": ["reads:any_deck_content", "reads:any_user_pii", "escalates:admin"]
+    "crown_jewels": ["reads:any_album_content", "reads:any_user_pii", "escalates:admin"]
   }
 }

@@ -2081,6 +2081,13 @@ class Earned(Case):
         self.assertIn("this is not what", self.proved(3, limits=[{"what": "x", "at": "app/long.ts:1", "code": "const quota = 5"}]))
         self.proved(0, limits=[{"what": "x", "at": "app/long.ts:38", "code": "const quota = 5"}])
 
+    def test_a_confirmed_doubt_is_a_finding(self):
+        self.full([self.IDOR(confidence="POSSIBLE", notes="Decided by: the owner")], [self.YES])
+        self.assertEqual([(r["attacked"], r["decided"]) for r in load("findings.json")["findings"]], [("confirmed", True)])
+        self.assertNotIn("## Open questions", (CUR / "phase-07-report.md").read_text())
+        self.full([self.IDOR(confidence="POSSIBLE", notes="Decided by: the owner")], [{"id": self.ID, "attacked": "unsure", "why": "who may see it?"}])
+        self.assertIn("## Open questions", (CUR / "phase-07-report.md").read_text())
+
     def test_a_reader_cannot_set_what_the_checker_sets(self):
         for limits in ("needs a login", ["x"], {"a": 1}, 5):
             with self.subTest(limits=limits):

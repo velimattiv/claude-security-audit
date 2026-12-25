@@ -14,7 +14,7 @@ WHY THIS EXISTS
     security engineers triaged 255 HIGH-or-above findings by hand. That
     is not repeatable. This script turns the *next* calibration into a
     command, so a rule-family regression is caught by the tool rather
-    than by eight engineers.
+    than by a team of engineers.
 
 DEFINITIONS
     true            := the verdict is REAL or ACCEPTED_RISK.

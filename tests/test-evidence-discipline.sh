@@ -41,8 +41,8 @@ expect_clean() {
   if grep -q "line $1:" <<<"$out"; then bad "$2 (unexpected error on line $1)"; else ok "$2"; fi
 }
 
-# A HIGH+ finding with no sibling sweep at all. Of 34 defects the triage found
-# and the audit missed, the majority were the 2nd/3rd/4th site of a defect the
+# A HIGH+ finding with no sibling sweep at all. Most defects that a
+# measured run missed were the 2nd/3rd/4th site of a defect the
 # audit correctly found once.
 expect_hit 1 "HIGH+ without sibling_sites is refused"
 

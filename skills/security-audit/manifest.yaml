@@ -72,13 +72,13 @@ description: |
 # that decides which families may appear in the report's headline severity
 # band.
 #
-# WHY IT EXISTS. Until 2026-07-24 this tool had never been measured. Eight
-# security engineers then triaged all 255 HIGH-or-above findings of a
+# WHY IT EXISTS. Until 2026-07-24 this tool had never been measured. Security
+# engineers then triaged all 255 HIGH-or-above findings of a
 # v2.5.0 full-mode run against the real code. Two rule families turned out
 # to be 19.8% and 1.4% true while supplying 60% of the HIGH+ volume — and
 # nothing in the tool could have noticed. This block exists so that the
 # NEXT such regression is caught by `scripts/calibration-report.py` rather
-# than by eight engineers being available.
+# than by engineers being available.
 #
 # HOW TO RE-MEASURE (the whole point — it is one command, not a project):
 #   python3 scripts/calibration-report.py \
@@ -116,13 +116,13 @@ description: |
 # WHAT THIS CONTROL DOES NOT DO. At n = min_sample_size the 95% interval on
 # a rate near 0.5 is still roughly +/-18 points, so this catches gross
 # regressions (a family falling to 20% or 1%) and not subtle drift. It is
-# also one measurement on one codebase (Nuxt 4 / h3 / drizzle, ~235K LOC).
+# also one measurement on one large TypeScript codebase.
 # See docs/KNOWN-GAPS.md #26.
 
 calibration:
   method: scripts/calibration-report.py
   last_calibrated: 2026-07-24
-  calibrated_against: v2.5.0 full-mode run, Nuxt 4 + h3/Nitro + drizzle, ~235K LOC, 8 partitions
+  calibrated_against: v2.5.0 full-mode run on one large web application
   verdicts_total: 255
   source: docs/EPIC-v2.6-calibrated-severity.md
   # `true` := the triage returned REAL or ACCEPTED_RISK.

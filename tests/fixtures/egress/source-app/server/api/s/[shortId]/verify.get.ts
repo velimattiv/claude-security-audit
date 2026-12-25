@@ -6,7 +6,7 @@ export default defineEventHandler(async (event) => {
   const shortId = event.context.params.shortId;
   const code = getQuery(event).code;
   if (await verifyEmailCode(shortId, code)) {
-    // capability cookie — gates the deck, but only the resolver reads it
+    // capability cookie — gates the album, but only the resolver reads it
     setCookie(event, `__sv_${shortId}`, signVerification(shortId), {
       path: `/s/${shortId}`,
       httpOnly: true,

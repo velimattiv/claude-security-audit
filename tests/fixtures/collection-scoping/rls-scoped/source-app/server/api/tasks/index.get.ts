@@ -4,6 +4,6 @@
 // no predicate whatsoever.
 export default defineEventHandler(async (event) => {
   const session = await requireAuth(event)
-  const rows = await tx.execute(sql`SELECT * FROM task WHERE teammate_id = ${session.teammateId}`)
+  const rows = await tx.execute(sql`SELECT * FROM task WHERE member_id = ${session.memberId}`)
   return { data: rows }
 })

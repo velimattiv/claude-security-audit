@@ -4,13 +4,9 @@ validate-partition-coverage.py — Phase-1 partition coverage gate (v2.5).
 
 WHY THIS EXISTS
 ---------------
-In the 2026-07-25 audit that missed a CRITICAL authorization defect, one of the
-three independent reasons it was missed was pure bookkeeping:
-
-    server/api/content/  matched NO partition path-glob and fell through
-    silently — "explicit partition membership: NONE". Its nearest partition
-    ranked #9 against a default top_n of 8, so even that would have been
-    inventory-only.
+An audit can miss a CRITICAL defect through pure bookkeeping: a folder of
+handlers that matches NO partition path-glob falls through silently, and one
+whose partition ranks below top_n is only inventoried.
 
 An entire directory of HTTP handlers left the audit without a word. Partition
 coverage was ASSUMED; it was never ASSERTED.

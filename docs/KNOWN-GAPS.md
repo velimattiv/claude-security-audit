@@ -121,10 +121,10 @@ untyped data:
 - `validate-egress.py` computed a per-resource gate `floor` by joining on
   `serves_resource` — **a free-text string an inventory agent wrote**. Everything
   sharing that string was compared to everything else regardless of layer,
-  process or trust boundary: 115 of 306 raw rows compared an HTTP RBAC gate to a
-  cron HMAC gate on surfaces that serve no bytes. v2.6 **types the join** (a
+  process or trust boundary: more than a third of the raw rows compared gates of
+  unrelated layers on surfaces that serve no bytes. v2.6 **types the join** (a
   `layer` field; `floor` computed per `(resource, layer)`), so a browser
-  component, a CLI script, a cron worker and an HTTP handler stop enforcing each
+  component, a CLI script, a scheduled job and an HTTP handler stop enforcing each
   other's gates.
 - `_KIND_RANK` mapped the inventory *kind* `capability`/`verification` to
   `GATE_VERIFIED` (rank 3), reachable in text only via `2fa|mfa|otp|step-up`
@@ -232,8 +232,8 @@ lexicon is absent, but it cannot detect a lexicon that is present and wrong.
 ### 17. L1's threshold is policy, not physics
 30 days is a default (`--max-age-days`). It is not derived from anything. The
 claim is only that *a* threshold now exists and is enforced mechanically, which
-is strictly more than the previous state, where a CONFIRMED finding aged 96 days
-without any mechanism noticing.
+is strictly more than the previous state, where a CONFIRMED finding could stay
+open for months without any mechanism noticing.
 
 ### 18. R4 cannot distinguish a fixed finding from an unlooked-for one
 A HIGH+ that disappears between runs is matched against `--changed-files`. If the
@@ -265,7 +265,7 @@ re-checked it. Three things changed underneath it:
 1. A failed C5 rewrites `scope = "unscoped"`, so C1 fires on the same row. Every
    false C5 cost **two** HIGH+ findings, not one.
 2. v2.5 gave findings the ability to mint capability tags. 47% of all capability
-   tags in the composition graph (531 of 1120) came from the C-rules, synthesised
+   tags in the composition graph came from the C-rules, synthesised
    from the entity name with no check that the collection was actually unscoped.
 3. `compose-attack-paths.py` escalates every contributing finding in an
    unprivileged→crown-jewel chain straight to CRITICAL. So a false positive
@@ -273,9 +273,8 @@ re-checked it. Three things changed underneath it:
    escalated its **neighbours, including true findings**.
 
 Measured cost: **72 of 73** HIGH+ C-rule findings were false, and **53 of 73**
-ended CRITICAL. On a drizzle or Kysely codebase the caller predicate lives inside
-a tagged template by construction, so this was not an edge case on that target —
-it was the common path.
+ended CRITICAL. Where a query builder puts the caller predicate inside a tagged
+template, this is not an edge case but the common path.
 
 **v2.6 fixes the mechanism**, not just the symptom: `_strip_literals` is
 template-aware (Wave 2 story 2.1), capability minting is gated on a *verified*
@@ -290,7 +289,7 @@ on a plain line if a template literal is the only place your scoping lives.
 ## v2.6 — calibrated severity
 
 The first release with a measured number for anything. Eight security engineers
-triaged all 255 HIGH-or-above findings of a v2.5.0 full-mode run against the real
+triaged HIGH-or-above findings (255 verdicts) of a v2.5.0 full-mode run against the real
 code. The entries below are what that measurement showed we do **not** know, plus
 the one lesson that generalises past this tool entirely.
 
@@ -349,13 +348,13 @@ of a claim is not a check; see story 4.2 and `lib/asvs-l2.md`.)*
 
 ### 25. The 96.6% deep-dive precision is one run on one codebase
 
-The measured rates in `manifest.yaml` `calibration:` come from a **single**
-target: a Nuxt 4 + h3/Nitro + drizzle TypeScript monolith, ~235K LOC, 1089 files,
-8 partitions. Nothing here establishes any of those rates on a polyglot repo, a
-Java monolith, a Go service mesh, or a codebase whose framework the deep-dive
-prompts were not written against. The deep-dive agents may be substantially worse
-where the framework idioms are unfamiliar, and there is no evidence either way.
-Treat the numbers as *"this is what we measured, once"*, never as a specification.
+The measured rates in `manifest.yaml` `calibration:` come from a **single** target,
+a large web application. Nothing here establishes any of those rates on a polyglot
+repo, a Java monolith, a Go service mesh, or a codebase whose framework the
+deep-dive prompts were not written against. The deep-dive agents may be
+substantially worse where the framework idioms are unfamiliar, and there is no
+evidence either way. Treat the numbers as *"this is what we measured, once"*, never
+as a specification.
 
 ### 26. The standing calibration control catches gross regressions, not drift
 
@@ -384,23 +383,22 @@ when its last measured true-positive rate is below `headline_band_min_precision`
 
 The 1.4% figure recorded for `validate-collection-scoping.py` measures
 `_strip_literals`, not C1/C5. The predicate scorer was blind to tagged templates,
-which is where the caller predicate lives by construction on a drizzle or Kysely
-codebase, so the rule never got to evaluate its own idea. v2.6 fixes the
-mechanism. **Whether C1/C5 are good rules is an open question**, and the next
-calibration is the first honest measurement of them. Do not read the recorded
-1.4% as a verdict on the concept, and do not read a v2.6 re-run's lower finding
-count as evidence the concept works — a re-run measures change, not truth.
+which is where some query builders put the caller predicate, so the rule never got
+to evaluate its own idea. v2.6 fixes the mechanism. **Whether C1/C5 are good rules
+is an open question**, and the next calibration is the first honest measurement of
+them. Do not read the recorded 1.4% as a verdict on the concept, and do not read a
+v2.6 re-run's lower finding count as evidence the concept works — a re-run measures
+change, not truth.
 
 ### 28. The sibling sweep is grep-shaped
 
-v2.6 requires every HIGH+ finding to state its sibling sites or to state
-explicitly that the cited site is the only one. The sweep derives the defect's
-shape as a grep/AST pattern and runs it repo-wide. That catches classes
-expressible as a pattern — and in the calibrated run, most of the 34 missed
-defects were exactly that (10 `postgres()` call sites where 4 were filed, 25 RLS
-bypass clauses where 1 was filed). It does **not** catch a defect whose siblings
-differ structurally: the same bug written three different ways, or a sibling
-reachable only through a different framework idiom. That remains an
+v2.6 requires every HIGH+ finding to state its sibling sites or to state explicitly
+that the cited site is the only one. The sweep derives the defect's shape as a
+grep/AST pattern and runs it repo-wide. That catches classes expressible as a
+pattern — and in the calibrated run, most of the missed defects were exactly that:
+further sites of something the audit had filed once. It does **not** catch a defect
+whose siblings differ structurally: the same bug written three different ways, or a
+sibling reachable only through a different framework idiom. That remains an
 agent-diligence problem with no mechanical backstop.
 
 ### 29. No runtime verification, anywhere
@@ -409,22 +407,20 @@ Everything in this skill is static analysis over source plus an LLM's reading of
 it. No finding is confirmed by executing anything: not a request, not a query,
 not a container. `attacked: confirmed` means *an adversarial pass tried to argue
 the finding away and failed* — it does **not** mean anyone reproduced the defect.
-The v2.5 case that motivated the L1 age gate was ultimately settled by a live
-`curl`, and nothing in the tool can perform that step.
+Sometimes only a live request settles a finding, and nothing in the tool can
+perform that step.
 
 ### 30. The two new detection classes are a catalogue extension, not a solution
 
-The calibrated run surfaced two defect classes the rule set could not express,
-and v2.6 models them:
+The calibration showed two defect classes the rule set could not express, and v2.6
+models them. The examples are invented:
 
-- **Local-filesystem exfil** — a repo-steerable state directory makes a hook
-  write a live access token into the attacker's own working tree. No network
-  call, so no egress rule could see it; `lib/egress-detection.md` modelled
-  network modalities only.
-- **Availability/integrity with no confidentiality component** — an uncapped
-  provisioning call lets a caller mint enough empty rows to displace every real
-  one from a downstream fixed-size scan, producing estate-wide silent data loss.
-  Nothing in the rule set looked for one.
+- **Local-filesystem exfil** — sensitive data written to a place that somebody else can
+  read, for example a report saved in a shared temporary folder. No network call, so no
+  egress rule could see it; `lib/egress-detection.md` modelled network modalities only.
+- **Availability/integrity with no confidentiality component** — for example, uploads
+  without a limit fill a disk, and a nightly backup silently stops. Nothing in the rule
+  set looked for one.
 
 Both are now *modelled*. There is **no claim that either model is complete**. The
 sink model still enumerates modalities we thought of; the availability class in

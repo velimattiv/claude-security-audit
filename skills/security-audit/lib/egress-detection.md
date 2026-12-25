@@ -28,10 +28,10 @@ resource's **strongest intended gate** (computed per resource across all paths).
 ## Sink kinds (the `kind` enum in `lib/sink-schema.json`)
 
 > **v2.5 — a metadata sink is a sink.** v2.4 admitted only byte-emitting sinks,
-> and that scoping decision is *why* a handler returning a JSON tree of every
-> user's private deck UUIDs, titles and owner rosters never entered this
-> inventory and was never reconciled. Identifiers plus titles were the discovery
-> half of a real incident. The enum now includes `json_collection` (a list of
+> and that scoping decision is *why* a handler returning a JSON list of every
+> user's private records with ids, titles and owners never entered this
+> inventory and was never reconciled. Ids plus titles are the discovery half of
+> an attack. The enum now includes `json_collection` (a list of
 > entity rows), `json_metadata` (one row's descriptive fields), and
 > `identifier_list` (bare ids/paths/slugs). **If a surface tells a caller that a
 > resource exists when they should not know it exists, inventory it.**
@@ -63,7 +63,7 @@ each other's gates. Two measured false positives this kills:
 - a `console.log(JSON.stringify(summary))` in a developer's own CLI, flagged
   because the resource's floor came from a **cron scheduler** resolve-layer
   surface;
-- `ExportCsvButton.vue:31`, a client-side `<a download>` click, flagged for not
+- `DownloadButton.vue:12`, a client-side `<a download>` click, flagged for not
   having a server gate — the gate lives in `server/api/v1/reports/export.get.ts`,
   which is exactly where it belongs.
 
@@ -96,11 +96,10 @@ whether it is a file** — both cases are the same `writeFileSync` call.
 
 ## Non-network modality: local-filesystem exfil (v2.6, story 4.3)
 
-> A repo-steerable state directory made a hook write a **live OAuth access token
-> into an attacker's own working tree**. There is no network call anywhere in
-> that path, so no egress rule in v2.5 could see it, and the calibrated run
-> missed it entirely — the triagers rated it CRITICAL. `lib/egress-detection.md`
-> modelled network modalities only. This section is the fix.
+> Example: a command-line tool takes its state directory from a setting in the
+> repository it runs in, and writes a **live access token** there. Whoever controls the
+> repository can read it. There is no network call anywhere in that path, so a rule
+> about network modalities cannot see it. This section covers it.
 
 **The model.** Exfiltration is *bytes reaching a reader the operator did not
 choose*. A network send is one way to arrange that; writing to a location
@@ -173,7 +172,7 @@ candidates into `dismissed[]`. `validate-egress.py` embeds a compiled subset of 
 ### Node / Express / Koa / Fastify / Nest / Nuxt / Next
 - file / stream:  `\bres\.(sendFile|download)\b`, `\bcreateReadStream\b`,
   `\.pipe\(\s*res\b`, `\bsendStream\b`, `\bstreamFile\b`, `reply\.(sendFile|send)\(`
-- auto-serializer: `\bres\.(json|send|end)\(`, `reply\.send\(`, `return\s+.*\b(deck|user|account|order|invoice|file|document|record)\b` (entity-return heuristic)
+- auto-serializer: `\bres\.(json|send|end)\(`, `reply\.send\(`, `return\s+.*\b(album|user|account|order|invoice|file|document|record)\b` (entity-return heuristic)
 - static / proxy: `express\.static\(`, `serveStatic\(`, `createProxyMiddleware\(`,
   `http-proxy`, `\bproxy\(`, `sendFile\(`
 - template / SSR: `res\.render\(`, `reply\.view\(`, `renderToString\(`
@@ -251,9 +250,8 @@ deficit; a credential with **zero readers anywhere** is flagged as theatre (R4).
   described a real control, the more likely it was filed CRITICAL*. This gate
   text was filed CRITICAL in the calibrated run:
 
-  > "0600 + chmod + atomic rename, with a compare-and-swap against the bytes read
-  > so a concurrent redeem's freshly written credential is never clobbered;
-  > unparseable JSON aborts rather than rewrites"
+  > "written with 0600 to a temporary file and renamed in one step; a file that
+  > changed in the meantime is left alone; invalid JSON stops the write"
 
   The hint can only make the detector quieter, so it is never applied silently:
   the run reports how many hints were applied, how many raised a rank the ranker

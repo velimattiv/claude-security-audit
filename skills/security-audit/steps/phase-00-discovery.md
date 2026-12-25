@@ -204,7 +204,7 @@ reconciliation uses; default it to the entity name):
 > any served entity is treated as sensitive unless you place it on the
 > `public_resources` allowlist (§0.12b). A resource gated by a share/2FA
 > mechanism (§0.11d) is sensitive even with no ownership column — that is the
-> exact case the deck-2FA bug exploited.
+> exact case where a second route skips the check.
 
 ## 0.9 — Deployment
 
@@ -319,10 +319,10 @@ Emit into `supply_chain`:
 A share/capability mechanism gates access at a **discovery layer** (resolve a
 short link, mint a signed URL) that is often SEPARATE from the **content layer**
 that serves the bytes. When the content layer doesn't re-enforce the gate, you
-get the control-with-no-enforcer / capability-URL class (the deck-2FA bug). Detect:
+get the control-with-no-enforcer / capability-URL class (a second route that skips the check). Detect:
 
 - **Publish / share links**: routes like `/s/:shortId`, `/share/:token`,
-  `publishLink`, `shareToken`, columns `requireVerification` / `is_public` /
+  `shareLink`, `shareToken`, columns `requireVerification` / `is_public` /
   `expires_at` on a share table.
 - **Signed / capability URLs**: `getSignedUrl`, `presign`, HMAC-signed query
   params, magic links.
@@ -334,7 +334,7 @@ Emit into `access_mechanisms`:
 {
   "detected": true,
   "kinds": ["publish_link", "verification"],
-  "evidence": ["server/api/s/[shortId].get.ts", "schema: publishLinks.requireVerification"]
+  "evidence": ["server/api/s/[shortId].get.ts", "schema: shareLinks.requireVerification"]
 }
 ```
 Absent ⇒ none detected. This feeds Phase 2's egress inventory and the Phase 6
@@ -365,7 +365,7 @@ A resource belongs on `public_resources` ONLY with positive evidence of intended
 public access: a `/public/` route, an `is_public`/`published` flag with no
 verification, README/marketing copy ("public product catalog"), or a CMS/blog
 content type. **When in doubt, leave it OFF** (default-deny — a false positive is
-triaged; a false negative is the deck bug).
+triaged; a false negative is a missed bypass).
 
 Emit the canonical entity ids at the top level:
 ```json
@@ -433,7 +433,7 @@ Derive them **by rule, not by taste**, and emit at the top level of the profile:
       "authenticated_user":   ["authenticated"]
     },
     "unprivileged": ["anonymous", "external_link_holder", "lowest_tier_user"],
-    "crown_jewels": ["reads:any_deck_content", "reads:any_user_pii", "escalates:admin"]
+    "crown_jewels": ["reads:any_album_content", "reads:any_user_pii", "escalates:admin"]
   }
 }
 ```
@@ -459,12 +459,11 @@ credential class:
 **Integrity crown jewels (v2.6).** Every jewel rule above is a
 *confidentiality* rule. Also emit `corrupts:any_<e>_record` for each entity
 that is a **system of record for a process outside its own service** —
-billing, attribution, reconciliation, metering, audit, compliance export. The
+billing, reporting, metering, audit, compliance export. The
 test is not "is this data sensitive" but "does something outside this codebase
 act on it as if it were true". Without at least one integrity jewel, rule R3
 cannot rate an availability/integrity chain above whatever its individual legs
-were asserted at — which is exactly how a HIGH-severity estate-wide silent
-attribution stop went unrated in the calibrated run. See
+were asserted at — so a job that silently leaves out real records goes unrated. See
 [`../lib/capability-lexicon.md`](../lib/capability-lexicon.md) §2 and
 [`deepdive/lens-availability-integrity.md`](deepdive/lens-availability-integrity.md).
 
@@ -479,11 +478,10 @@ is a silently-weakened gate.
 is scoped to a partition and told not to read outside it. Decision records
 live at the repo root, in `docs/`, or in a `doc/architecture/decisions/`
 directory that belongs to no partition — so an agent that should defer to one
-will never see it unless Phase 0 puts the path in the profile. In the
-calibrated run, the report filed a deliberate, documented asymmetry as a theme
-(*"The asymmetry **is** the finding"*) while the project's own ratified record
-named the compensating control. Acting on the remediation would have added a
-call that cannot fire, against the design record.
+will never see it unless Phase 0 puts the path in the profile. A report
+that files a deliberate, documented asymmetry as a theme (*"The asymmetry **is** the
+finding"*), while the ratified record names the compensating control, recommends work
+against the design.
 
 **Locate, do not read.** Phase 0's budget is ≤30 file reads; this step is
 path probes plus one or two greps. Record where the records are and what they
@@ -512,15 +510,15 @@ Emit at the top level:
     "detected": true,
     "records": [
       {
-        "path": "docs/adr/0007-region-scoping.md",
-        "title": "Region scoping is enforced at write, not at read",
+        "path": "docs/adr/0007-tenant-scoping.md",
+        "title": "Tenant scoping is enforced at write, not at read",
         "status": "accepted",
-        "topics": ["region scoping", "reconciliation"]
+        "topics": ["tenant scoping", "reports"]
       }
     ],
     "inline_markers": [
       {"file": "db/migrations/0031_rls.sql", "line": 42,
-       "text": "-- by design: 'admin' bypasses the region predicate; see ADR-0007"}
+       "text": "-- by design: 'support' bypasses the tenant predicate; see ADR-0007"}
     ],
     "evidence": ["docs/adr/", "db/migrations/0031_rls.sql:42"]
   }

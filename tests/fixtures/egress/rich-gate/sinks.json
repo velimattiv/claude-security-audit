@@ -2,8 +2,8 @@
   "schema_version": 1,
   "skill_version": "2.6.0",
   "notes": [
-    "STORY 2.7 FIXTURE. `enforced_gate` below is verbatim from a finding the",
-    "calibrated run filed CRITICAL/CONFIRMED. It is a paragraph of genuine, correct",
+    "STORY 2.7 FIXTURE. `enforced_gate` below is an example of a text that was",
+    "filed CRITICAL. It is a description of genuine, correct",
     "hardening and it contains not one of the keyword ranker's tokens, so it ranked",
     "GATE_NONE; the credential set the floor to AUTHZ; and `CRITICAL if br ==",
     "GATE_NONE and floor >= GATE_AUTHZ` did the rest. The emergent behaviour was that",
@@ -15,18 +15,18 @@
   ],
   "sinks": [
     {
-      "id": "dev:sink:token-redeem",
-      "sink_file": "server/api/tokens/redeem.post.ts",
-      "line": 120,
+      "id": "dev:sink:token-save",
+      "sink_file": "server/api/tokens/save.post.ts",
+      "line": 24,
       "kind": "db_entity",
       "framework": "Nitro",
       "serves_resource": "DeviceToken",
-      "reachable_via": ["/api/tokens/redeem"],
+      "reachable_via": ["/api/tokens/save"],
       "guarded_paths": [
         {
           "branch_id": "persist",
-          "condition": "redemption succeeds",
-          "enforced_gate": "0600 + chmod + atomic rename, with a compare-and-swap against the bytes read so a concurrent redeem's freshly written credential is never clobbered; unparseable JSON aborts rather than rewrites",
+          "condition": "the save succeeds",
+          "enforced_gate": "written with 0600 to a temporary file and renamed in one step; a file that changed in the meantime is left alone; invalid JSON stops the write",
           "gate_rank_hint": "authz",
           "serves_bytes": true
         }

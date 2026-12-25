@@ -34,24 +34,22 @@ result set by the authenticated scope" was therefore unreachable in practice.
 This category is **collection**-centric: `/resources` — *does the list constrain
 rows to me?*
 
-The shape that got through a full audit with all six scanners present, no
-degraded mode, and a clean bill:
+A shape that a full audit with every scanner can miss:
 
 ```ts
 export default defineEventHandler(async (event) => {
-  const session = await requireRole(event, 'reader')            // :290  the gate EXISTS
+  const session = await requireRole(event, 'reader')            // the gate EXISTS
   ...
-  .where(and(eq(decks.scope, 'user'), isNull(decks.deletedAt))) // :231  no owner predicate
+  .where(and(eq(albums.scope, 'user'), isNull(albums.deletedAt)))  // no owner predicate
   ...
-  const tree = applyCanWrite(rawTree, session)                  // :350  decorates, never filters
+  const tree = markWritable(rawTree, session)                  // decorates, never filters
   return { data: tree }
 })
 ```
 
-Every authenticated user received a browsable directory of **every** other
-user's private resources: full UUID, title, description, size, owner roster.
-Chained with a sibling endpoint that admits any known id, it yielded the full
-document contents of other people's private data.
+Every authenticated user receives a list of **every** other user's private
+resources, with ids, titles and owners. Together with a second endpoint that accepts
+any known id, that gives the contents too.
 
 Three things make this hard for a conventional lens, and each is a rule below:
 
@@ -63,7 +61,7 @@ Three things make this hard for a conventional lens, and each is a rule below:
    are predicates — they constrain *which* rows, not *whose*. A "has a WHERE
    clause" check passes.
 3. **A permission is computed per row and attached rather than applied.**
-   `applyCanWrite` returns `{...node, canWrite: false}` for rows the caller may
+   `markWritable` returns `{...node, canWrite: false}` for rows the caller may
    not even see.
 
 ## Invariants to verify
@@ -115,17 +113,17 @@ Caller-derived tokens: `session.*`, `current_user`, `req.user`, `ctx.user`,
 
 ```typescript
 // Drizzle
-.where(and(eq(decks.scope, 'user'), isNull(decks.deletedAt)))     // literals only
+.where(and(eq(albums.scope, 'user'), isNull(albums.deletedAt)))     // literals only
 ```
 ```python
 # Django — filter present, caller absent
-Deck.objects.filter(scope="user", deleted_at__isnull=True)
+Album.objects.filter(scope="user", deleted_at__isnull=True)
 ```
 ```ruby
-Deck.where(scope: "user")
+Album.where(scope: "user")
 ```
 ```php
-Deck::where('scope', 'user')->get();
+Album::where('scope', 'user')->get();
 ```
 → **HIGH** / `CWE-1220` / `API1:2023` / `A01:2025` when the entity has
 `owner_cols` or `pii_cols`; **MEDIUM** otherwise. Use `CWE-359` instead of
@@ -133,7 +131,7 @@ Deck::where('scope', 'user')->get();
 
 **Safe:**
 ```typescript
-.where(and(eq(decks.ownerId, session.user.id), isNull(decks.deletedAt)))
+.where(and(eq(albums.ownerId, session.user.id), isNull(albums.deletedAt)))
 ```
 
 ### 2. Authorization by decoration (→ C2)
@@ -247,7 +245,7 @@ finding here MUST carry `preconditions` and a non-empty `postconditions`:
 
 ```jsonc
 "preconditions":  ["authenticated", "role:reader"],   // [] if anonymous-reachable
-"postconditions": ["knows:any_deck_id", "reads:any_deck_metadata"]
+"postconditions": ["knows:any_album_id", "reads:any_album_metadata"]
 ```
 
 `knows:` is the one that matters. An unscoped list endpoint is the **enumeration

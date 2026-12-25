@@ -4,8 +4,8 @@
   "schema_version": 1,
   "sinks": [
     {
-      "id": "deck:sink:gqlfield", "sink_file": "a/deck.resolver.ts", "line": 8, "kind": "graphql_field",
-      "serves_resource": "Deck", "coverage": "complete",
+      "id": "album:sink:gqlfield", "sink_file": "a/album.resolver.ts", "line": 8, "kind": "graphql_field",
+      "serves_resource": "Album", "coverage": "complete",
       "guarded_paths": [{"branch_id": "field", "enforced_gate": "none", "serves_bytes": true}]
     }
   ],

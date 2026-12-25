@@ -108,7 +108,7 @@ sarif = {
       {"ruleId": "private-key", "level": "error",
        "message": {"text": "private key detected"},
        "locations": [{"physicalLocation": {
-          "artifactLocation": {"uri": "tmp/slideshow/deploy.pem"},
+          "artifactLocation": {"uri": "tmp/scratch-2/deploy.pem"},
           "region": {"startLine": 1, "snippet": {"text": key}}}}]}]}]}
 open(scan + "/gitleaks.sarif", "w").write(json.dumps(sarif, indent=2))
 

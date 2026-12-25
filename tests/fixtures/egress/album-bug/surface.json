@@ -1,14 +1,14 @@
 {
   "schema_version": 2,
   "skill_version": "2.4.0",
-  "audit_id": "fixture-deck-bug",
+  "audit_id": "fixture-album-bug",
   "generated_at": "2026-06-19T00:00:00Z",
   "by_category": {"http": 1},
   "flags_summary": {},
   "surfaces": [
     {
-      "id": "deck:http:resolver",
-      "partition": "deck",
+      "id": "album:http:resolver",
+      "partition": "album",
       "category": "http",
       "method": "GET",
       "path": "/s/{shortId}",
@@ -23,7 +23,7 @@
       "trust_zone": "public",
       "data_ops": ["read"],
       "framework": "Nuxt",
-      "serves_resource": "Deck",
+      "serves_resource": "Album",
       "intended_gate": "2FA email verification + allowed-email/domain list",
       "emits_bytes": false,
       "guarded_paths": [

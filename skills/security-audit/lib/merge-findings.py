@@ -454,6 +454,8 @@ class Merge:
                     r["protected_by"] = str(v["protected_by"])[:300]
                 elif a == "confirmed":  # no control stops it, whatever its finder thought
                     r.pop("protected_by", None)
+                    if r.get("confidence") == "POSSIBLE":  # its finder had a question, and the check answered it
+                        r["confidence"] = "LIKELY"
                 limits = v.get("limits")
                 if a != "refuted" and isinstance(limits, list):
                     r["limits"] = [{k: str(x[k])[:300] for k in ("what", "at", "code") if x.get(k)} for x in limits if isinstance(x, dict)][:10]
@@ -558,7 +560,7 @@ class Merge:
                 keep = accepted and unchanged  # a decision stands until its code changes
                 if was_checked and not cur.get("attacked") and (keep or not lost and (not higher or same_file(base, f) and not diff)):
                     cur.update(attacked=f["attacked"], severity=sev)  # the check still holds, and so does its rating
-                    if f.get("confidence") == "POSSIBLE":
+                    if f.get("confidence") == "POSSIBLE" and f["attacked"] != "confirmed":
                         cur["confidence"] = "POSSIBLE"
                     if higher and not keep:  # neither side is dropped without a word
                         self.gap(f"rating of {f.get('id') or fp}", f"a reader now says {said_now}. It stays {sev}, as checked before, because "

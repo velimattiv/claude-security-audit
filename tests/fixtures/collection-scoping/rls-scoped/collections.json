@@ -21,7 +21,7 @@
       "scope_evidence": {
         "file": "server/api/orgs/index.get.ts",
         "line": 8,
-        "predicate": "owner_id = NULLIF(current_setting('app.user_teammate_id', true), '')::uuid"
+        "predicate": "owner_id = NULLIF(current_setting('app.user_member_id', true), '')::uuid"
       },
       "endpoint_gate": "requireAuth(event) — authenticated session",
       "roles_required": [],
@@ -46,14 +46,14 @@
       "scope_evidence": {
         "file": "server/api/tasks/index.get.ts",
         "line": 7,
-        "predicate": "teammate_id = ${session.teammateId}"
+        "predicate": "member_id = ${session.memberId}"
       },
       "endpoint_gate": "requireAuth(event) — authenticated session",
       "roles_required": [],
       "decorates_permission": false,
       "decoration_fields": [],
       "filters_after_decoration": false,
-      "row_owner_col": "teammate_id",
+      "row_owner_col": "member_id",
       "coverage": "complete",
       "notes": "Caller value interpolated into the tagged template. Any finding here is a false positive."
     },

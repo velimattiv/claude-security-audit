@@ -168,11 +168,10 @@ double-counting. Meanwhile they made up **60% of the HIGH+ population** at
 **11.0%** precision.
 
 **Why they are not deleted.** They produced the complete fix surface,
-mechanically: a deep-dive agent found the credential-exfil *class*; R2/R3/R5
-enumerated its **nine distinct legs at exact line granularity**, which no agent
-did. Precision is the wrong metric for a rule whose product is a *surface*
+mechanically: an agent found the *class*; the rules enumerated
+its **places at exact line granularity**, which no agent did. Precision is the wrong metric for a rule whose product is a *surface*
 rather than a *conclusion*. Deleting them would trade a mechanical guarantee for
-an agent's diligence — and 34 defects the triage found and the audit missed are
+an agent's diligence — and most defects that a measured run missed were
 direct evidence that LLM analysts do not reliably enumerate. (Separately, the
 C-rule *concept* has never actually been tested: its 1.4% rate measures a
 `_strip_literals` bug, not C1/C5.)
@@ -219,7 +218,7 @@ explicitly-labelled heading:
   rate, so a reader knows what they are looking at.
 
 **A silent drop here is a recall regression and blocks the release** — see
-`docs/EPIC-v2.6-calibrated-severity.md` §3.2 for the 17-site recall floor that
+`docs/EPIC-v2.6-calibrated-severity.md` §3.2 for the recall floor that
 must still appear somewhere in the output after this re-cast.
 
 ### Step 5 — REQUIRED: validate the annexed corpus
@@ -257,7 +256,7 @@ Annexed rows are **excluded from the capability composition graph entirely**
 (§7.15). `compose-attack-paths.py` enforces this — it drops any row carrying
 `annexed_to` before reading a single capability, and prints the count. This is
 what removes the B3 escalation path at its source rather than by threshold
-tuning: **47% of the calibrated run's 1120 capability tags** were minted by the
+tuning: **47% of the calibrated run's capability tags** were minted by the
 C-rules with no evidence check, and **53 of 73** HIGH+ C-rule findings ended
 CRITICAL while **72 of 73** were false.
 
@@ -346,7 +345,7 @@ release exists to fix.
 > wrong.** R3 must stay uncapped: the founding case was a MEDIUM whose
 > mitigation ("only exploitable if the UUID is known") was discharged by a HIGH
 > in the same document. Cap R3 at one rung and that finding becomes HIGH —
-> which is the rating that let it rot for 96 days. R3 is gated on **evidence**
+> which is the rating that let it rot for months. R3 is gated on **evidence**
 > instead (§7.15), not on a rung count.
 
 Severity was assigned per finding; Phase 7 may adjust by exactly one
@@ -428,12 +427,11 @@ production code with the same finding body.
 
 **The finding and the fix are separate claims and get separately checked.**
 
-The measured case: **six findings on one Postgres-TLS defect. The finding was
-right on all six; the fix was wrong on five.** Five prescribed a nine-site
-`ssl: { rejectUnauthorized… }` change plus CA bundling; **one** prescribed a
-one-word `?sslmode=verify-full` substitution and cited the driver source proving
-it. The correct one was in the minority, and the report **merged the wrong text
-into its priority list** without noticing that its own findings disagreed with
+A measured case: **several findings on one defect in a database connection. The
+finding was right in all of them; the fix was wrong in most.** They prescribed a
+change at every call site; **one** prescribed a single setting and cited the driver
+source proving it. The correct one was in the minority, and the report **merged the
+wrong text into its priority list** without noticing that its own findings disagreed with
 each other. Nothing checked. Fix text is what gets executed, and it currently
 inherits the finding's confidence for free.
 
@@ -452,8 +450,8 @@ Normalise each `suggested_fix` (lowercase, collapse whitespace, strip code
 fences and punctuation) and compare. Two outcomes, and **only the second is a
 contradiction**:
 
-- **Same remedy, different words** — e.g. "set `sslmode=verify-full`" vs
-  "append `?sslmode=verify-full` to the connection URL". **Merge**: keep the
+- **Same remedy, different words** — e.g. "set `verify=true`" vs
+  "add `verify=true` to the connection options". **Merge**: keep the
   longest text, union the citations, and move on. This is not a contradiction
   and must not be reported as one.
 - **Different remedies** — they prescribe different edits, to different places,
@@ -461,9 +459,9 @@ contradiction**:
   contradiction.** Go to Step 3.
 
 Adjudicate this by *reading* the two texts, not by a similarity score. A
-threshold would have merged the Postgres-TLS pair (they share almost every
+threshold would have merged such a pair (they share almost every
 token: `ssl`, `postgres`, `connection`, `verify`) while they prescribe a
-nine-site refactor and a one-word change respectively. **Token overlap does not
+change at every call site and a single setting respectively. **Token overlap does not
 measure agreement about what to do.**
 
 ### Step 3 — resolve, and never by majority
@@ -511,7 +509,7 @@ driver or API it asserts about.
 
 | Defect | Findings | Conflicting remedies | `fix_confidence` |
 |---|---|---|---|
-| db/client.ts:14 (CWE-295) | 6 | (a) nine-site `ssl:{rejectUnauthorized}` + CA bundle · (b) `?sslmode=verify-full` | all `inferred` |
+| db/client.ts:14 (CWE-295) | 3 | (a) change every call site · (b) one connection option | all `inferred` |
 
 **To resolve:** cite the line in the driver/dependency that proves which remedy
 is correct, set `fix_confidence: verified` on that finding, and re-run Phase 7.
@@ -663,12 +661,11 @@ If `grype.json` is absent, skip silently (grype is optional) and note
 **Severity stops being asserted here and starts being computed.**
 
 Everything above rates findings *in isolation*. That is the step that failed: a
-CONFIRMED finding whose own description read *"…if the deck UUID is known.
-Combined with H1, an attacker can identify published decks and access output
+CONFIRMED finding whose own description read *"…if the album UUID is known.
+Combined with H1, an attacker can identify published albums and access output
 directly"* was filed MEDIUM — while `H1`, a **HIGH in the same document**,
-supplied exactly the capability the mitigation assumed nobody had. It went
-unremediated for 96 days, was downgraded to LOW at the next baseline, and its
-sibling endpoint was affirmatively described as "well-defended (INFO)".
+supplied exactly the capability the mitigation assumed nobody had. Such a finding stays open
+for months and is downgraded to LOW at the next baseline.
 
 Chain **detection** was not the failure. The chain was written down, in prose, by
 a human. Chain **arithmetic** was. This section is the arithmetic.
@@ -743,17 +740,15 @@ commit. They must **not** silently disappear:
 | **R2** | Prose matching `combined with\|chained\|together with\|in combination\|…` that names another finding ⇒ severity ≥ that finding's. | Five lines of regex that **alone** would have escalated M6 in March. Fires even with zero capability tags. |
 | **R3** | Any path from an **unprivileged** persona reaching a **crown jewel** ⇒ CRITICAL — for the findings that actually *contribute* (backward slice), not every finding that happens to be reachable. **Uncapped** (see §7.4's scope box) and **gated on `deployment_reachability`** (below). | A genuinely-MEDIUM cookie-scope bug is CRITICAL once you notice the persona holding it is external. No analyst makes that call by eye across 60+ findings. |
 | **R4** | Severity may not decrease across runs without a `severity_history` entry naming what changed (`fix_commit` / `compensating_control` / `disproven_exploitability` / `rescoped`). A HIGH+ that *disappears* must be matched to a code change or it is itself a finding. | CONFIRMED MEDIUM → LOW → "well-defended (INFO)", while still exploitable. |
-| **L1** | A CONFIRMED HIGH/CRITICAL older than 30 days with no `lifecycle.fix_commit` and no unexpired acceptance ⇒ fail. | The 96-day hole. Detection was never the bottleneck; triage-to-fix was. |
+| **L1** | A CONFIRMED HIGH/CRITICAL older than 30 days with no `lifecycle.fix_commit` and no unexpired acceptance ⇒ fail. | A finding left open. Detection was never the bottleneck; triage-to-fix was. |
 | **L2** | HIGH+ cannot be `accepted` without a named owner **and** a live expiry. | "The team says it is fine." |
-| **L3** | `verified` requires `verified_by_test`. `fixed` without one is reported. | The fix shipped with no denial test, and a sibling test mocked the very gate it should have pinned — so "fixed" was never mechanically proven, and the class recurred on a different endpoint. |
+| **L3** | `verified` requires `verified_by_test`. `fixed` without one is reported. | A fix without a denial test is not mechanically proven, and the class can come back on a different endpoint. |
 
 ### R3 escalation is gated on `deployment_reachability` (v2.6, story 1.4)
 
 The defect this closes: a finding **asserted LOW** by the analyst and **computed
-CRITICAL** by the composer, on genuine tags and a genuine chain — for a dev-mode
-path whose `isDemoCapableEnv` allowlists only `{local, sandbox}` with a
-fail-closed `unknown` default. Structurally unreachable in dev, staging and
-production. It displaced real work at the top of a priority list. **The analyst
+CRITICAL** by the composer, on genuine tags and a genuine chain — for code
+that runs only in a local development mode. It displaced real work at the top of a priority list. **The analyst
 who rated it LOW already knew all of that; the information had no channel to
 reach the composer**, which overrode the rating blind. `deployment_reachability`
 is that channel.
@@ -798,8 +793,7 @@ This block exists for the same reason `refutation_scope` does. The calibrated
 run's single worst defect was not a false positive — it was a **wrong
 refutation**: a claim true of one module, generalised to a system property, that
 filed a live HIGH under a *"What is sound"* heading readers are told to trust.
-Two call sites were handing a GitHub App signing key to a function that puts it
-in an `Authorization: Bearer` header. A false positive costs a triager minutes
+For example, "the key never leaves this module", while a caller of that module passes it on. A false positive costs a triager minutes
 and is self-correcting. A wrong suppression **stops them reading the code**, and
 nothing downstream reopens it.
 
@@ -813,7 +807,7 @@ declines the CRITICAL rung. R1 and R2 still apply.
 `escalation_rules` is stamped on every finding a composition rule moved, and
 `severity_history[-1].reason` spells out which rules fired. **An unexplained
 CRITICAL is a reporting defect** — in the calibrated run one cluster arrived with
-13 of 15 findings CRITICAL, eight of which the analyst had asserted LOW or INFO,
+most of its findings CRITICAL, many of which the analyst had asserted LOW or INFO,
 and nothing in the output said which rule did it or why. When rendering a
 CRITICAL, print the rule (`R1` / `R2` / `R3`) and the chain that produced it.
 
@@ -833,7 +827,7 @@ finding and `rule_family` that minted it, and marked
 `[CARRIED AN ESCALATING CHAIN]` when it appears in a contributing slice. A tag
 used to be an anonymous string, so a chain resting on a heuristic guess was
 indistinguishable in the output from one resting on a human reading the code —
-and **47% of the calibrated run's 1120 tags were minted by the C-rules with no
+and **47% of the calibrated run's tags were minted by the C-rules with no
 evidence check at all**. Treat anything marked `[CARRIED AN ESCALATING CHAIN]`
 as requiring the minting finding to be verified before its CRITICAL is believed.
 
@@ -1093,9 +1087,9 @@ Every `results[]` item in the synthetic `security-audit-skill` run:
 - `partialFingerprints.primary`: the dedup fingerprint
 - **`properties.id` (v2.6 — REQUIRED)**: the finding's stable `id`, verbatim.
   **This is the single most important property on the row.** The calibrated
-  v2.5.0 SARIF carried 1361 results and **no finding id at all**: `ruleId` was
+  v2.5.0 SARIF carried **no finding id at all**: `ruleId` was
   only `<category>/<CWE>` (e.g. `agentic/CWE-269`), which is neither unique nor
-  joinable. When eight engineers produced 255 per-finding verdicts, **the
+  joinable. When engineers produced 255 per-finding verdicts, **the
   verdicts could not be mechanically joined back to the SARIF** and the entire
   calibration had to be rebuilt from `phase-07-findings-computed.jsonl`. Without
   this property no future measurement can key on a SARIF at all, and

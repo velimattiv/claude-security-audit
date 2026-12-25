@@ -1,22 +1,22 @@
 {
   "schema_version": 1,
   "skill_version": "2.5.0",
-  "audit_id": "fixture-tree-bug",
+  "audit_id": "fixture-directory-bug",
   "generated_at": "2026-07-25T00:00:00Z",
   "notes": [
-    "Fixture: the Phase-2 collection inventory an agent would produce for the tree-bug source app. Every row is populated HONESTLY — the point of the test is that an honest inventory of the vulnerable handler still trips the rules with no operator hint about traversal, sharing, or enumeration."
+    "Fixture: the Phase-2 collection inventory an agent would produce for the directory-bug source app. Every row is populated HONESTLY — the point of the test is that an honest inventory of the vulnerable handler still trips the rules with no operator hint about traversal, sharing, or enumeration."
   ],
   "collections": [
     {
       "id": "content-tree",
       "surface_id": "app:http:0001",
       "partition": "server-api",
-      "handler_file": "server/api/content/tree.get.ts",
+      "handler_file": "server/api/content/directory.get.ts",
       "line": 31,
       "framework": "Nuxt/h3",
       "method": "GET",
-      "path": "/api/content/tree",
-      "entity": "Deck",
+      "path": "/api/content/directory",
+      "entity": "Album",
       "returns": "tree",
       "row_scope": "unscoped",
       "scope_evidence": null,
@@ -27,18 +27,18 @@
       "filters_after_decoration": false,
       "row_owner_col": "ownerId",
       "coverage": "complete",
-      "notes": "WHERE binds decks.scope='user' and deletedAt IS NULL — literals only, no caller-derived predicate."
+      "notes": "WHERE binds albums.scope='user' and deletedAt IS NULL — literals only, no caller-derived predicate."
     },
     {
-      "id": "decks-index",
+      "id": "albums-index",
       "surface_id": "app:http:0002",
       "partition": "server-api",
-      "handler_file": "server/api/decks/index.get.ts",
+      "handler_file": "server/api/albums/index.get.ts",
       "line": 10,
       "framework": "Nuxt/h3",
       "method": "GET",
-      "path": "/api/decks",
-      "entity": "Deck",
+      "path": "/api/albums",
+      "entity": "Album",
       "returns": "collection",
       "row_scope": "unscoped",
       "scope_evidence": null,
@@ -52,21 +52,21 @@
       "notes": "The sibling endpoint. 'Fix the pattern in one place' is what leaves this behind."
     },
     {
-      "id": "me-decks",
+      "id": "me-albums",
       "surface_id": "app:http:0003",
       "partition": "server-api",
-      "handler_file": "server/api/me/decks.get.ts",
+      "handler_file": "server/api/me/albums.get.ts",
       "line": 11,
       "framework": "Nuxt/h3",
       "method": "GET",
-      "path": "/api/me/decks",
-      "entity": "Deck",
+      "path": "/api/me/albums",
+      "entity": "Album",
       "returns": "collection",
       "row_scope": "caller_bound",
       "scope_evidence": {
-        "file": "server/api/me/decks.get.ts",
+        "file": "server/api/me/albums.get.ts",
         "line": 13,
-        "predicate": "eq(decks.ownerId, session.user.id)"
+        "predicate": "eq(albums.ownerId, session.user.id)"
       },
       "endpoint_gate": "requireAuth(event) — authenticated session",
       "roles_required": [],

@@ -47,16 +47,16 @@ instructions are tested, the quality of its audits is not.
   [plan](docs/EPIC-v3-lean-audit.md).
 - **v2.6.1** — **Credential containment.** Through v2.6.0 the audit
   copied gitleaks' verbatim `region.snippet.text` into `findings.sarif` and then
-  into a tracked `<output_dir>`, committing live secrets that the audited repo
-  had correctly kept out of git. Two enforcers now stand between a scanner and a
+  into a tracked `<output_dir>`, so live secrets that a repo had correctly kept out
+  of git could end up committed. Two enforcers now stand between a scanner and a
   deliverable: a structural strip at Phase 4 ingest that removes SARIF snippets
   from every scanner run and scrubs the markdown review artifacts alongside
   them, and a fail-closed gate before every write that catches values pasted
   into analyst prose. See [lib/secret-redaction.md](skills/security-audit/lib/secret-redaction.md).
 - **v2.6.0** — **Calibrated severity.** The first release measured
-  against ground truth: eight security engineers triaged all 263 HIGH-or-above
+  against ground truth: eight security engineers triaged the HIGH-or-above
   findings from a v2.5.0 full-mode run against the real code (255 verdicts), and
-  recorded 34 defects the audit missed. The headline result was that the audit's
+  recorded what the audit had missed. The headline result was that the audit's
   own confidence marker was **anti-correlated with truth** — `CONFIRMED` findings
   were 9.6% true, unlabelled ones 92.1% — because only one phase ever set the
   label, so it recorded *which phase emitted the row* rather than trustworthiness.
@@ -66,23 +66,23 @@ instructions are tested, the quality of its audits is not.
     and can no longer inherit the "scanners are mechanical ground truth" rule.
   - *Mechanical rules enumerate, they do not conclude.* The R/C families were 60%
     of HIGH+ findings and 15% of the true ones, and surfaced no unique CRITICAL —
-    but they did enumerate one defect class's nine legs at exact line
+    but they did enumerate the separate sites of one defect class at exact line
     granularity. They are now **annexed** to the judgement finding they restate,
     carrying its fix surface and no severity of their own.
   - *The composer stops escalating blind.* R3 chain escalation stays uncapped —
     that is the point of v2.5 — but is suppressed when a load-bearing member is
     `structurally_unreachable` **with a cited line**, and every suppression is
     printed rather than silently applied.
-  - *Findings must enumerate their siblings.* The majority of the 34 misses were
+  - *Findings must enumerate their siblings.* The majority of the misses were
     the second, third and fourth site of a defect found once. `sibling_sites: []`
     is now a claim backed by the pattern that was run, not a silent omission.
-  - Plus the precision repairs behind those numbers: tagged-template-aware
-    predicate scoring, layer-typed egress joins, and three shipped
-    silent-corruption bugs whose combined effect was 64 phantom coverage failures
-    masking 136 real gaps. See [docs/EPIC-v2.6-calibrated-severity.md](docs/EPIC-v2.6-calibrated-severity.md).
-- **v2.5.0** — **Sufficiency & severity arithmetic.** Two gaps, both
-  from a real audit that returned a clean bill for an endpoint disclosing every
-  user's private data to any authenticated caller:
+  - Plus the precision repairs behind those numbers: tagged-template-aware predicate
+    scoring, layer-typed egress joins, and three shipped silent-corruption bugs
+    whose combined effect was dozens of phantom coverage failures that hid the real
+    gaps. See
+    [docs/EPIC-v2.6-calibrated-severity.md](docs/EPIC-v2.6-calibrated-severity.md).
+- **v2.5.0** — **Sufficiency & severity arithmetic.** Two gaps that
+  let a list endpoint pass when it checks the login but not whose rows it returns:
   - *Gate presence ≠ gate sufficiency.* A new **collection-scoping** category
     (cat-12) + `phase-02-collections.json` inventory + deterministic
     reconciliation (`lib/validate-collection-scoping.py`, rules C1–C5, fail-closed

@@ -4,10 +4,10 @@
   "schema_version": 1,
   "sinks": [
     {
-      "id": "deck:sink:prose", "sink_file": "a/prose.ts", "line": 1, "kind": "file",
-      "serves_resource": "Deck", "coverage": "complete",
+      "id": "album:sink:prose", "sink_file": "a/prose.ts", "line": 1, "kind": "file",
+      "serves_resource": "Album", "coverage": "complete",
       "guarded_paths": [
-        {"branch_id": "bypass", "condition": "publishLink exists",
+        {"branch_id": "bypass", "condition": "shareLink exists",
          "enforced_gate": "no verification check — serves whenever a publish link exists", "serves_bytes": true}
       ]
     }

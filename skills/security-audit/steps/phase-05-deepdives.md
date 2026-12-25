@@ -224,7 +224,7 @@ you are about to write *"only exploitable if the attacker knows the UUID"*, writ
 `preconditions: ["knows:any_<entity>_id"]` instead. The Phase-7 gate then checks
 whether another finding in this same report **supplies** that capability — and if
 it does, the mitigation is undischarged and cannot lower the severity. That
-exact sentence, left in prose, cost 96 days of exposure on a CONFIRMED finding.
+exact sentence, left in prose, cost months of exposure on a CONFIRMED finding.
 
 **Enforcement.** Every sub-agent MUST run the schema validator before
 emitting its RETURN SHAPE.
@@ -322,20 +322,10 @@ one in the repository"* — admissible only with `sibling_pattern` present. An
 empty array with no pattern is an omission wearing a claim's clothes, and the
 §5.2 check rejects it.
 
-> **The incident.** Of 34 defects the triage found and the audit missed, the
-> majority were the second, third and fourth site of a defect the audit had
-> correctly found **once**:
->
-> | Defect class | Audit filed | Actual surface |
-> |---|---:|---:|
-> | Region-root placement writers | 2 | 4 |
-> | `postgres()` with no `ssl` option | 4 ("all four call sites") | 10 |
-> | Mutable GitHub Action tags | 4 | 10 of 12 |
-> | `'admin'` in the RLS region bypass | 1 policy (and misnamed) | **25 clauses across 10 migrations** |
-> | Plain-HTTP downgrade (`? https : http`) | 1 | 7 |
->
-> Each of those counts is a one-line grep. A mechanical sweep does not get
-> bored at nine. Both the tool and eight security engineers did.
+> **Why.** Most of the defects that a measured run missed were the second, third or
+> fourth site of a defect it had correctly found **once**: a few call sites filed as
+> "all of them", one policy filed where many carried the same clause. Each of those
+> counts is a one-line grep. A mechanical sweep does not get bored; a reader does.
 
 **Honest scope.** The sweep is grep-shaped: it catches classes expressible as
 a pattern. A defect whose siblings differ *structurally* — the same bug
@@ -406,11 +396,10 @@ the return value *goes*.
 **Confidence.** A refutation is filed one rung below what the same evidence
 would earn as a finding, and never `CONFIRMED` off a single-module read.
 
-> **The incident (E1).** A refutation true of ONE module — *"the key never
-> leaves the module"* — was generalised to a system property and printed in
-> the "What is sound" table. Two call sites hand a GitHub App signing key to
-> a function that sets `Authorization: Bearer ${pat}`. That real HIGH was
-> buried under the one heading in the report the reader is told to trust.
+> **Example.** *"The key never leaves the module"* may be true of the one module
+> that was read. As a statement about the system it is a different claim: any caller
+> of the accessor can pass the key on. Printed under "What is sound", it buries a real
+> HIGH under the one heading in the report the reader is told to trust.
 
 ## 5.11 — `fix_confidence` — the fix is what gets executed
 
@@ -433,13 +422,10 @@ A recollection of a library is not a cite. If it was not opened, it is
 fixes for one defect into one paragraph. If two are in play, file the one
 that can be cited and name the alternative in `notes`.
 
-> **The incident (E2).** Six findings on ONE Postgres-TLS defect. The
-> **finding was right on all six.** The **fix was wrong on five** — they
-> prescribed a nine-site `ssl: { rejectUnauthorized … }` change plus a
-> CA-bundling exercise that was unnecessary. The sixth prescribed a one-word
-> `?sslmode=verify-full` substitution and cited the driver source proving it
-> (`cjs/src/connection.js:283-285`). The correct fix was in the minority and
-> the report merged the wrong text into its priority list.
+> **Example.** Several findings describe one defect in a database connection. All
+> are right about the defect. Most prescribe a change at every call site; one
+> prescribes a single setting and cites the driver source proving it. The correct fix
+> can be the one in the minority, and merging by majority ships the wrong one.
 
 **Synthesis-side companion.** Two findings on the same defect with the same
 CWE whose `suggested_fix` texts disagree are flagged for reconciliation
@@ -457,12 +443,9 @@ cannot be named is a member the fix does not apply to — say so and exclude it
 explicitly. Put the enumeration in `sibling_sites[]` (§5.9 already made you
 run the sweep; this is the same list, read as a remediation surface).
 
-> **The incident (E3).** The report advised *"add `requireRegionScope` across
-> `admin/reconciliation/**`"*. **11 of 16 handlers had nothing to clamp** —
-> the pivotal table has no region column — so the change would either no-op
-> or deny every region admin. Separately, the exemption list had one
-> backwards: an unclamped cross-region hard `DELETE` on a table that *does*
-> carry the column.
+> **Example.** *"Add `requireTenantScope` across `admin/reports/**`"* sounds like
+> a plan. If most of those handlers read a table without a tenant column, there is
+> nothing to clamp, and the change either does nothing or locks every tenant admin out.
 
 ## 5.13 — Design-record deference
 
@@ -484,13 +467,10 @@ Then check the other direction: **would the fix even fire?** If the arm you
 propose to add is already a tautology at that site, or is unreachable, the
 remediation is a no-op and the finding is not what you think it is.
 
-> **The incident (E4).** The report filed a deliberate, documented asymmetry
-> as its Theme 4, writing *"The asymmetry **is** the finding"* — while the
-> project's own ratified decision record named the compensating control, and
-> an independent review confirmed the clamps were real and one policy arm was
-> a tautology that could never deny. A narrow defect survived triage. The
-> theme as filed did not, and acting on its remediation would have added a
-> call that cannot fire, against the design record.
+> **Example.** A report files a documented asymmetry as its theme, writing *"The
+> asymmetry **is** the finding"*, while the project's own ratified decision record names
+> the compensating control. The narrow defect may be real; the theme is not, and
+> acting on it works against the design record.
 
 **The sentence *"the asymmetry is the finding"* is precisely the one to be
 suspicious of when a decision record exists.** If you catch yourself writing
@@ -508,12 +488,10 @@ and apply it in **cat-01 (auth/authz)**, **cat-02 (IDOR/BOLA)**,
 **cat-08 (injection/SSRF)** and **cat-12 (collection scoping)**. Those four
 files each carry a pointer to it.
 
-> **The incident.** The calibrated run missed a HIGH in which an uncapped
-> provisioning call lets a *developer* mint more than 500 empty instances,
-> displacing every real one from a downstream **fixed-size 500-row scan** —
-> producing an estate-wide **silent attribution stop**. Nothing is disclosed.
-> Nothing errors. The data simply stops being correct, and no rule in the set
-> looks for that shape.
+> **Example.** An operation that creates records has no limit, and a job later
+> reads only the first page of them. Whoever creates enough empty records pushes the
+> real ones out of that page. Nothing is disclosed. Nothing errors. The result simply
+> stops being correct, and no rule about confidentiality looks for that shape.
 
 ## 5.15 — Report to user
 

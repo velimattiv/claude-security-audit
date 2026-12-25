@@ -4,19 +4,19 @@ validate-collection-scoping.py — the collection-scoping reconciliation (v2.5).
 
 WHY THIS EXISTS
 ---------------
-A 2026-07-25 full audit (v2.4.0, all six scanners present, no degraded mode)
-returned a clean bill for this handler:
+A full audit with v2.4.0 and all scanners could return a clean bill for a
+handler of this shape:
 
     export default defineEventHandler(async (event) => {
       const session = await requireRole(event, 'reader')        // gate EXISTS
       ...
-      .where(and(eq(decks.scope, 'user'), isNull(decks.deletedAt)))  // no owner predicate
+      .where(and(eq(albums.scope, 'user'), isNull(albums.deletedAt)))  // no owner predicate
       ...
-      const tree = applyCanWrite(rawTree, session)              // decorates, never filters
+      const tree = markWritable(rawTree, session)              // decorates, never filters
       return { data: tree }
     })
 
-Any authenticated user received every other user's private resources. Three
+Any authenticated user receives every other user's private resources. Three
 mechanisms each passed it, for three independent reasons:
 
   1. The Phase-2 surface inventory records gate PRESENCE (`auth_required: true`,
@@ -147,10 +147,10 @@ _CALLER_TOKENS = (
     "app.user", "rls.user", "request.jwt",
 )
 
-# The RLS-GUC pre-pass. `current_setting('app.user_teammate_id', true)` is the
+# The RLS-GUC pre-pass. `current_setting('app.user_member_id', true)` is the
 # canonical Postgres way to say "the caller", and the caller's identity is
 # spelled INSIDE A SINGLE-QUOTED LITERAL — precisely what _strip_literals is
-# built to discard, and rightly so for `eq(decks.scope, 'session')`. The v2.6
+# built to discard, and rightly so for `eq(albums.scope, 'session')`. The v2.6
 # calibration run measured every RLS-scoped handler in the corpus scoring as
 # NOT caller-bound for exactly this reason, so C5 fired and C1 followed it.
 # predicate_binds_caller therefore scores this shape on the RAW text, before any
@@ -181,7 +181,7 @@ _ANCHORS = [
     ("orm_list", r"\.findAll\s*\(", re.I, _JS),
     ("orm_list", r"\.select\s*\(", 0, _JS),
     # Drizzle/Kysely/Knex list queries wrap across lines
-    # (`db\n  .select({...})\n  .from(decks)`), so anchor `.from(table)` too.
+    # (`db\n  .select({...})\n  .from(albums)`), so anchor `.from(table)` too.
     # After a closing bracket only: `Array.from(x)` and `Buffer.from(x)` are no queries.
     ("orm_list", r"\)\s*\.from\s*\(\s*[A-Za-z_$][\w$.]*\s*\)", 0, _JS),
     ("orm_list", r"\.selectFrom\s*\(", 0, _JS),
@@ -459,8 +459,8 @@ def _statement_at(lines, idx):
     reintroduced the exact bug this file exists to catch: in
 
         const session = await requireRole(event, 'reader')   <- 2 lines above
-        const rows = await db.select().from(decks)
-          .where(and(eq(decks.scope, 'user'), isNull(decks.deletedAt)))
+        const rows = await db.select().from(albums)
+          .where(and(eq(albums.scope, 'user'), isNull(albums.deletedAt)))
 
     the word `session` from the unrelated auth gate leaked into the window and
     scored the literal-only predicate as caller-bound. The gate is always ABOVE
@@ -476,8 +476,8 @@ def _statement_at(lines, idx):
             continue
         # Brackets balance here, but a fluent query is written as a method chain
         # across lines, each of which balances on its own:
-        #     const rows = await db.select().from(decks)
-        #       .where(and(eq(decks.userId, session.user.id), ...))
+        #     const rows = await db.select().from(albums)
+        #       .where(and(eq(albums.userId, session.user.id), ...))
         # Stopping at the cited line would drop the predicate entirely and flag a
         # correctly-scoped handler. Keep going while the NEXT line continues the
         # chain — still forward-only, so the auth gate above can never leak in.
@@ -598,7 +598,7 @@ def _comment_span(t, i, n):
     real predicate would survive — which handed comments the same trust. That is
     a regression in the SILENT direction, and the only one in this file:
 
-        sql`SELECT * FROM t -- WHERE teammate_id = current_setting('app.user_teammate_id')
+        sql`SELECT * FROM t -- WHERE member_id = current_setting('app.user_member_id')
         `
 
     scored `binds_caller = True`, so C5 did not fire, so C1 did not fire, and a
@@ -685,7 +685,7 @@ def _scan_template(t, i, n, out, depth=0):
     ENTIRE body of a tagged template was blanked. The calibration run measured
     what that costs: a correctly scoped Drizzle query written as
 
-        tx.execute(sql`SELECT * FROM t WHERE teammate_id = ${session.teammateId}`)
+        tx.execute(sql`SELECT * FROM t WHERE member_id = ${session.memberId}`)
 
     scored as having NO caller predicate — predicate_binds_caller tokenises the
     stripped text and derives its `components` list from the same stripped text,
@@ -783,7 +783,7 @@ def _strip_literals(text):
     """Blank string literals and line comments, preserving length.
 
     A quoted value is data, never a caller reference: without this,
-    `eq(decks.scope, 'session')` scores caller-bound because the component
+    `eq(albums.scope, 'session')` scores caller-bound because the component
     splitter discards the quotes and `session` becomes an ordinary token.
     Template literals are the exception the v2.6 calibration forced; see
     _scan_template.
@@ -812,13 +812,13 @@ def predicate_binds_caller(text):
         return False
     # PRE-PASS, before any literal is blanked. Postgres RLS spells the caller's
     # identity inside a single-quoted GUC name, so by the time _strip_literals
-    # has run — correctly, for `eq(decks.scope, 'session')` — the only evidence
+    # has run — correctly, for `eq(albums.scope, 'session')` — the only evidence
     # of caller binding in an RLS-scoped query is gone. Nothing downstream can
     # recover it, which is why this runs first rather than as another token.
     # …but the raw text still contains COMMENTS, and a commented-out GUC is not
     # a scope. Blank comments first, keeping quotes intact so the GUC name (a
     # single-quoted literal) survives for the pre-pass. Without this the pre-pass
-    # reads `-- WHERE teammate_id = current_setting('app.user_teammate_id')` as
+    # reads `-- WHERE member_id = current_setting('app.user_member_id')` as
     # caller binding, suppresses C5, and lets a genuinely unscoped collection
     # through — the one silent-direction failure this file can have.
     if _RLS_GUC_RE.search(_strip_comments(str(text))):

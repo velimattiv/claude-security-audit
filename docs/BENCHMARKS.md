@@ -1,8 +1,9 @@
 # How good is this skill?
 
-**Honest answer: on small applications it finds somewhat more than the same model with
-a plain prompt, costs several times as much, and lists far more, sorted by root cause.
-On large ones it runs and finds serious flaws, but nobody has measured what it misses.** What follows is what was measured, good and bad.
+**Honest answer: on small applications it finds somewhat more than the same model
+with a plain prompt, costs several times as much, and lists far more, sorted by root
+cause. On large ones it runs, but nobody has measured what it misses.** What follows
+is what was measured, good and bad.
 
 ## What was measured
 
@@ -61,10 +62,10 @@ reviewing a change, not a whole application, and reports only what it is sure of
 
 ## What else is known
 
-- One audit of one 235,000-line TypeScript application. Its reviewers' findings
+- One audit of one large web application. Its reviewers' findings
   were later checked by engineers: 86 of 89 serious ones were real. That was v2.5,
   with other models.
-- An early v3 setup ran once on one large application. It found serious flaws, at about
+- An early v3 setup ran once on one large application, at about
   a fifth of what an earlier all-Opus audit of another codebase cost. Nobody knows what
   it missed.
 - What a full audit costs, very roughly and at list price: a small project (up to 12,000

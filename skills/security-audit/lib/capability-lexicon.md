@@ -1,16 +1,14 @@
 # Capability lexicon — the vocabulary that makes severity computable
 
-**Why this file exists.** A 2026-03-15 audit filed this, verbatim, in a
-CONFIRMED finding's own description:
+**Why this file exists.** An audit can write a chain down in prose and still rate
+it wrongly. For example, in a CONFIRMED finding's own description:
 
-> "…build-output bypasses that if the deck UUID is known. **Combined with H1**,
-> an attacker can identify published decks and access output directly."
+> "…this route skips the check if the album id is known. **Combined with H1**,
+> an attacker can find published albums and open them directly."
 
-`H1` was a **HIGH in the same report**, and it supplied exactly the capability
-(`knows:any_deck_id`) that this finding's mitigation ("if the UUID is known")
-assumed nobody had. The finding was filed **MEDIUM**. It went unremediated for
-96 days, was downgraded to LOW at the next baseline, and the sibling endpoint was
-affirmatively described as "well-defended (INFO)".
+`H1` is a **HIGH in the same report**, and it supplies exactly the capability
+(`knows:any_album_id`) that this finding's mitigation ("if the id is known")
+assumes nobody has. The finding is filed **MEDIUM**, and may stay open for months.
 
 Chain **detection** was not the failure — the chain was written down in prose.
 Chain **arithmetic** was. Nothing in the methodology gave that sentence power
@@ -37,22 +35,22 @@ silently breaks. Hence: one vocabulary, written down here.
 - **scope** — whose data. Closed set (§3). Omit only when scope is meaningless
   (`escalates:admin`).
 - **object** — a `snake_case` noun. Prefer a canonical `profile.data_model`
-  entity id, lowercased (`Deck` → `deck`), optionally suffixed with the facet
+  entity id, lowercased (`Album` → `album`), optionally suffixed with the facet
   (`_id`, `_content`, `_metadata`, `_pii`, `_token`).
 
 Examples:
 
 | Capability | Meaning |
 |---|---|
-| `knows:any_deck_id` | The attacker can enumerate identifiers of decks they do not own. |
-| `reads:any_deck_content` | The attacker can read the body of any deck. |
+| `knows:any_album_id` | The attacker can enumerate identifiers of albums they do not own. |
+| `reads:any_album_content` | The attacker can read the body of any album. |
 | `reads:own_invoice_pdf` | The attacker can read their own invoices (usually a *precondition*, not a finding). |
 | `writes:any_user_role` | The attacker can modify any user's role. |
 | `reads:cross_tenant_file` | The attacker can read a file belonging to another tenant. |
 | `escalates:admin` | The attacker gains an administrative principal. |
 | `bypasses:rate_limit` | The attacker is no longer throttled. |
 | `impersonates:any_user` | The attacker acts as an arbitrary user. |
-| `denies:any_attribution_processing` | The attacker stops a process from completing for principals other than themselves. |
+| `denies:any_billing_processing` | The attacker stops a process from completing for principals other than themselves. |
 | `corrupts:any_ledger_record` | The attacker makes a record other principals rely on silently wrong. |
 
 ## 2. Verbs (closed set)
@@ -67,11 +65,10 @@ capability in real audits — it is exactly what `H1` granted and exactly what
 `denies` and `corrupts` (v2.6) are the **availability** and **integrity**
 verbs, and they exist because the first nine are all confidentiality verbs.
 Every one of them describes the attacker learning or changing something *they*
-can see. A calibrated run missed a HIGH in which an uncapped provisioning call
-lets a developer mint over 500 empty instances that displace every real one
-from a downstream fixed-size 500-row scan — an estate-wide **silent
-attribution stop**. Nothing is disclosed, nothing errors, and with no verb for
-it the chain composed to nothing and was never rated. See
+can see. For example: an operation that creates records has no limit, and a
+later job reads only the first page of them, so enough empty records push the real
+ones out. Nothing is disclosed, nothing errors, and with no verb for
+it the chain composes to nothing and is never rated. See
 [`../steps/deepdive/lens-availability-integrity.md`](../steps/deepdive/lens-availability-integrity.md).
 
 Discriminator, because they are easy to confuse:
@@ -85,7 +82,7 @@ Discriminator, because they are easy to confuse:
 
 Both take the normal `<scope>_<object>` tail. Prefer an object naming the
 *process or record damaged* (`_processing`, `_record`, `_ledger`,
-`_attribution`), not the row the attacker created — the row is the
+`_report`), not the row the attacker created — the row is the
 `writes:` postcondition of the *other* half of the chain.
 
 Synonyms are normalised by `compose-attack-paths.py` (`read`→`reads`,
@@ -102,7 +99,7 @@ orphan.
 
 **Containment rule (implemented, not aspirational):** a postcondition with scope
 `any` satisfies a precondition for the same verb+object at *any* scope —
-`reads:any_deck_content` satisfies `reads:own_deck_content`. No other implication
+`reads:any_album_content` satisfies `reads:own_album_content`. No other implication
 is assumed.
 
 ## 4. Personas and crown jewels
@@ -123,7 +120,7 @@ Phase 0 §0.14 derives these for the project and writes them into
       "authenticated_user":   ["authenticated"]
     },
     "unprivileged": ["anonymous", "external_link_holder", "lowest_tier_user"],
-    "crown_jewels": ["reads:any_user_pii", "reads:any_deck_content", "escalates:admin"]
+    "crown_jewels": ["reads:any_user_pii", "reads:any_album_content", "escalates:admin"]
   }
 }
 ```
@@ -141,13 +138,12 @@ regardless of how the org describes it internally.
 - `reads:cross_tenant_<x>` whenever a tenant/org column exists.
 - `escalates:admin` always.
 - **`corrupts:any_<e>_record` for every entity that is a system of record for a
-  process outside its own service** — billing, attribution, reconciliation,
+  process outside its own service** — billing, reporting,
   audit, compliance export, usage metering. The test is not "is this data
   sensitive" but "does something outside this codebase act on it as if it were
   true". Every crown jewel above is a confidentiality jewel; a report whose
   jewel list has no integrity entry cannot rate an integrity chain above the
-  severity its individual legs were asserted at, which is precisely how the
-  silent-attribution-stop HIGH went unrated.
+  severity its individual legs were asserted at, so such a chain goes unrated.
 
 **R3 is the rule that does the work:** any path from an *unprivileged* persona
 that reaches a crown jewel is **CRITICAL**, regardless of how its parts were
@@ -163,7 +159,7 @@ should carry them whenever the finding is chainable.
 ```jsonc
 {
   "preconditions":  ["authenticated"],            // [] means anonymous-reachable
-  "postconditions": ["knows:any_deck_id", "reads:any_deck_metadata"]
+  "postconditions": ["knows:any_album_id", "reads:any_album_metadata"]
 }
 ```
 

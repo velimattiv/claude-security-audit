@@ -1,6 +1,6 @@
 # Synthetic confused-deputy app (egress test fixture)
 
-A vulnerable-by-design micro-app encoding the deck-2FA bug across **diverse egress
+A vulnerable-by-design micro-app encoding a share link whose check only one route enforces across **diverse egress
 modalities**, used two ways:
 
 1. **CI-runnable (deterministic):** `tests/test-egress.sh` runs the
@@ -17,6 +17,6 @@ modalities**, used two ways:
    per the metamorphic battery in `../metamorphic/` to test variants.
 
 The bug in one line: `__sv_` 2FA cookie is minted by `s/[shortId]/verify` and
-read only by the resolver `s/[shortId]`; the byte-serving sinks (build-output,
+read only by the resolver `s/[shortId]`; the byte-serving sinks (rendered,
 asset-proxy, the GraphQL `content` field, the export presigned-URL) never read
 it and serve whenever a publish link exists. Nothing here is real; do not deploy.
