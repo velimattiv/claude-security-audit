@@ -23,8 +23,8 @@ codebases, so this is not a controlled comparison.
 
 | Run | Audit agents | Agent cost |
 |---|---|---|
-| A: v2 fan-out, all Opus 5.5 | 151 | ~$334 |
-| B: operator overrode the fan-out; mostly Sonnet 5.6, Opus for critical areas | 32 | ~$67 |
+| A: v2 fan-out, all Opus 5.5 | well over 100 | hundreds of dollars |
+| B: operator overrode the fan-out; mostly Sonnet 5.6, Opus for critical areas | a few dozen | under a hundred |
 
 - In run A, category × partition deep dives were about three quarters of the
   cost. Each agent re-read code that its siblings had already read.

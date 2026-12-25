@@ -4,11 +4,11 @@
   "schema_version": 1,
   "sinks": [
     {
-      "id": "album:sink:cond", "sink_file": "a/cond.ts", "line": 1, "kind": "file",
-      "serves_resource": "Album", "coverage": "complete",
+      "id": "exports:sink:cond", "sink_file": "a/cond.ts", "line": 1, "kind": "file",
+      "serves_resource": "Statement", "coverage": "complete",
       "guarded_paths": [
-        {"branch_id": "authed", "enforced_gate": "role:viewer + canAccessAlbum", "serves_bytes": true},
-        {"branch_id": "bypass", "condition": "shareLink exists", "enforced_gate": "none (shareLink exists)", "serves_bytes": true}
+        {"branch_id": "authed", "enforced_gate": "role:member + owner of the job", "serves_bytes": true},
+        {"branch_id": "bypass", "condition": "job finished", "enforced_gate": "none (job finished)", "serves_bytes": true}
       ]
     }
   ],

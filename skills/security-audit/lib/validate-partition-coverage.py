@@ -41,8 +41,8 @@ from pathlib import Path
 # v2.6: `lstrip("./")` takes a CHARACTER SET, not a prefix — so `.output/x`
 # became `output/x`, `./.env` became `env`, and any path whose first component
 # starts with a dot was silently rewritten into a different path. Shipped in
-# v2.5 and, together with the missing ignore-file support, produced 64 phantom
-# coverage failures that masked 7 real credential gaps and 129 real collection
+# v2.5 and, together with the missing ignore-file support, produced many phantom
+# coverage failures that masked several real credential gaps and many real collection
 # gaps. Fail-closed gates failing in the NOISY direction is the specific way a
 # fail-closed gate stops being trusted.
 #

@@ -283,7 +283,7 @@ Verification of Data Authenticity) for missing `iss`/`aud` validation.
 ### Consistency-with-a-sibling is NOT proof of correctness
 
 When a handler mirrors a sibling endpoint's access-control pattern ("this serves
-content the same way `rendered` does"), do **not** conclude it is safe because
+content the same way the other route does"), do **not** conclude it is safe because
 it is *consistent*. Consistency with a flawed baseline reproduces the flaw and
 reads as correct — this is exactly how such a gap propagates to a second
 endpoint and passed two reviews. Audit the **sibling's** correctness against the

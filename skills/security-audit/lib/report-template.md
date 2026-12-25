@@ -13,11 +13,11 @@ ordered by `evidence_class` — never by `attacked`.**
 
 The v2.5 report told its readers, in the executive summary:
 
-> *"The 182 CONFIRMED + deep-dive findings are the trustworthy spine of this
+> *"The CONFIRMED + deep-dive findings are the trustworthy spine of this
 > report."*
 
-Half of that spine was **9.6%** true and the other half **92.1%** true. Eight
-security engineers then triaged 255 HIGH+ findings and measured it:
+Half of that spine was **9.6%** true and the other half **92.1%** true. Security
+engineers then triaged 255 HIGH+ findings and measured it:
 
 | Population | n | precision |
 |---|---:|---:|
@@ -112,7 +112,7 @@ the only property measured to correlate with truth.**
 | 5 | Annex — **Heuristic-inventory leads** | this skill's own reconcilers over an inventory a sub-agent wrote | 11.0% |
 
 Sections 1–3 are findings. Section 5 is a **lead list**: it is retained
-because it produces complete fix *surfaces* mechanically (one class's nine
+because it produces complete fix *surfaces* mechanically (one class's many
 distinct legs at exact line granularity, which no analyst enumerated), and
 discarded as a *severity* signal because 11% of it is true.
 
@@ -282,7 +282,7 @@ mixed with claims that are.
      that reaches it is scrubbed and raises a CRITICAL finding against the
      SKILL (`phase-07-synthesis.md §7.10a`), not against the audited code. -->
 
-<!-- WHY the per-finding block separates the finding from the fix: the
+<!-- WHY the per-finding block separates finding and fix:
      several findings can be right about ONE defect and disagree about the
      fix, and the correct fix can be the one in the minority. Fix text is what gets executed. -->
 
@@ -353,7 +353,7 @@ severity of their own.
 > mechanical rows in the calibrated run, 15 of 17 were restatements of a
 > deep-dive finding on the same line, and the family surfaced no unique
 > CRITICAL — so as a *severity* signal it is noise. But it enumerated one
-> credential-exfil class's **nine distinct legs at exact line granularity**,
+> class's **many distinct legs at exact line granularity**,
 > which no analyst did. Precision is the wrong metric for a rule whose product
 > is a surface rather than a conclusion. Read this annex when you are fixing
 > something in § A; do not read it as a queue.

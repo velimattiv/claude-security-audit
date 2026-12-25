@@ -119,7 +119,7 @@
           },
           "intended_gate": {
             "type": ["string", "null"],
-            "description": "The strongest gate the served resource declares (RBAC / tenant-ownership / 2FA-share / OIDC). A resolve-layer surface that holds the real gate (e.g. a /s/{shortId} 2FA resolver) is how the cross-layer R5 rule finds the floor for byte-serving sinks IN THE SAME LAYER (v2.6)."
+            "description": "The strongest gate the served resource declares (RBAC / tenant-ownership / one-time PIN / OIDC). A resolve-layer surface that holds the real gate (e.g. a status page that checks a one-time PIN) is how the cross-layer R5 rule finds the floor for byte-serving sinks IN THE SAME LAYER (v2.6)."
           },
           "gate_rank_hint": {
             "enum": ["none", "authn", "authz", "verified"],

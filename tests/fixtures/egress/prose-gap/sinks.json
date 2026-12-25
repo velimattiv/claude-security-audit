@@ -1,14 +1,14 @@
 {
-  "_mutation": "P0-1 regression: the gap is described in NATURAL LANGUAGE ('no verification check ...'), not the magic value 'none'. A negation-blind ranker would read 'verification' as a strong gate and emit nothing. The negation-aware ranker must rank it NONE and fire.",
+  "_mutation": "P0-1 regression: the gap is described in NATURAL LANGUAGE ('no PIN verification ...'), not the magic value 'none'. A negation-blind ranker would read 'verification' as a strong gate and emit nothing. The negation-aware ranker must rank it NONE and fire.",
   "_expect": "CRITICAL (negation-aware ranker)",
   "schema_version": 1,
   "sinks": [
     {
-      "id": "album:sink:prose", "sink_file": "a/prose.ts", "line": 1, "kind": "file",
-      "serves_resource": "Album", "coverage": "complete",
+      "id": "exports:sink:prose", "sink_file": "a/prose.ts", "line": 1, "kind": "file",
+      "serves_resource": "Statement", "coverage": "complete",
       "guarded_paths": [
-        {"branch_id": "bypass", "condition": "shareLink exists",
-         "enforced_gate": "no verification check — serves whenever a publish link exists", "serves_bytes": true}
+        {"branch_id": "bypass", "condition": "job finished",
+         "enforced_gate": "no PIN verification — serves any job that has finished", "serves_bytes": true}
       ]
     }
   ],

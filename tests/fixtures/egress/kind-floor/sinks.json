@@ -33,24 +33,24 @@
     },
     {
       "id": "share:sink:bytes",
-      "sink_file": "server/api/share/[id].get.ts",
+      "sink_file": "server/api/visits/[id].get.ts",
       "line": 60,
       "kind": "file",
       "framework": "Nitro",
       "serves_resource": "GuestAccess",
-      "reachable_via": ["/api/share/{id}"],
-      "intended_gate": "step-up 2FA email verification before the share is released",
+      "reachable_via": ["/api/visits/{id}"],
+      "intended_gate": "step-up passkey check before the visit's papers are shown",
       "guarded_paths": [
         {
           "branch_id": "verified",
-          "condition": "valid __share_sv cookie",
-          "enforced_gate": "step-up 2FA email verification",
+          "condition": "valid visitor_pass cookie",
+          "enforced_gate": "step-up passkey check",
           "serves_bytes": true
         },
         {
-          "branch_id": "legacy-link",
-          "condition": "a legacy share link exists",
-          "enforced_gate": "none (link exists)",
+          "branch_id": "printed-badge",
+          "condition": "a printed badge number is given",
+          "enforced_gate": "none (badge number only)",
           "serves_bytes": true
         }
       ],

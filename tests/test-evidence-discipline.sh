@@ -59,8 +59,8 @@ expect_clean 3 "empty sibling_sites WITH a pattern is accepted"
 # system property, which buried a live HIGH.
 expect_hit 4 "attacked:refuted without refutation_scope is refused"
 
-# Fix text is what gets executed. Six findings on one defect had the FINDING
-# right on all six and the FIX wrong on five.
+# Fix text is what gets executed. Several findings on one defect can all have the
+# FINDING right and most of them the FIX wrong.
 expect_hit 5 "suggested_fix without fix_confidence is refused"
 
 # Fail-open by design: this field suppresses an R3 escalation, so an uncited

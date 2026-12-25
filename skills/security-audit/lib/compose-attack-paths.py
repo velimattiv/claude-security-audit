@@ -99,8 +99,8 @@ from pathlib import Path
 # v2.6: `lstrip("./")` takes a CHARACTER SET, not a prefix — so `.output/x`
 # became `output/x`, `./.env` became `env`, and any path whose first component
 # starts with a dot was silently rewritten into a different path. Shipped in
-# v2.5; together with the missing ignore-file support it produced 64 phantom
-# coverage failures that masked 7 real credential gaps and 129 real collection
+# v2.5; together with the missing ignore-file support it produced many phantom
+# coverage failures that masked several real credential gaps and many real collection
 # gaps. Fail-closed gates failing in the NOISY direction is the specific way a
 # fail-closed gate stops being trusted.
 #
@@ -1243,9 +1243,9 @@ def main():
     # A mechanical row with no judgement twin is the ONLY thing that saw its
     # area. Of the 17 true mechanical findings in the calibrated run, 15 were
     # restatements of a deep-dive finding on the same line — but the rules also
-    # enumerated a credential-exfil class's nine distinct legs at exact line
+    # enumerated a class's many distinct legs at exact line
     # granularity, which no agent did. Deleting them trades a mechanical
-    # guarantee for an agent's diligence, and 34 missed defects say that trade
+    # guarantee for an agent's diligence, and the defects that run missed say that trade
     # is bad. So orphans surface, explicitly labelled and capped out of the
     # headline band by the report (§7.2b), rather than being dropped.
     # A DANGLING `annexed_to` is the dangerous case. §7.2's id-dedup runs before

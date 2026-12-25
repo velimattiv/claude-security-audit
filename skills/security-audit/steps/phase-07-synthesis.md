@@ -103,13 +103,12 @@ Load every JSONL / JSON artifact into in-memory lists:
 **Run this before the fingerprint pass.** Two rows carrying the same `id` are
 the same finding by definition; nothing further needs to be compared.
 
-The calibrated v2.5.0 run wrote **1361 rows carrying only 1256 distinct ids**.
-Seven `config` ids appeared **six times each** (with three distinct payloads
-among the six) and the ASVS ids four times each. The §7.2 key below never caught
-them because it is `(file, line, category, fingerprint)` and **only 420 of the
-1361 rows carried a `fingerprint` at all** — a missing fingerprint made every
-row's key distinct. Nine surplus rows landed inside the HIGH+ population, so
-**every headline count in that report was overstated**.
+One v2.5.0 run wrote many rows under an id that another row already had, some of
+them several times and with different payloads. The §7.2 key below never caught
+them because it is `(file, line, category, fingerprint)` and **most rows carried no
+`fingerprint` at all**: a missing fingerprint made every row's key distinct. Some of
+the surplus rows were HIGH+, so **every headline count in that report was
+overstated**.
 
 For each duplicate `id` group:
 - If the payloads are byte-identical, keep one silently.
@@ -171,7 +170,7 @@ double-counting. Meanwhile they made up **60% of the HIGH+ population** at
 mechanically: an agent found the *class*; the rules enumerated
 its **places at exact line granularity**, which no agent did. Precision is the wrong metric for a rule whose product is a *surface*
 rather than a *conclusion*. Deleting them would trade a mechanical guarantee for
-an agent's diligence — and most defects that a measured run missed were
+an agent's diligence — and the defects that a measured run missed are
 direct evidence that LLM analysts do not reliably enumerate. (Separately, the
 C-rule *concept* has never actually been tested: its 1.4% rate measures a
 `_strip_literals` bug, not C1/C5.)
@@ -460,7 +459,7 @@ contradiction**:
 
 Adjudicate this by *reading* the two texts, not by a similarity score. A
 threshold would have merged such a pair (they share almost every
-token: `ssl`, `postgres`, `connection`, `verify`) while they prescribe a
+token: `verify`, `connection`, `options`) while they prescribe a
 change at every call site and a single setting respectively. **Token overlap does not
 measure agreement about what to do.**
 
@@ -473,7 +472,7 @@ measure agreement about what to do.**
 | No member is `verified` | **Ship NEITHER as a roadmap item.** Emit the block. |
 
 **Never resolve by majority, by severity, or by recency.** In the measured case
-the correct fix was 1 of 6 and the only one carrying a driver-source citation —
+the correct fix was in the minority and the only one citing the driver's source —
 every one of those heuristics picks the wrong text. `fix_confidence: verified`
 requires a cited line *in the dependency, driver or API being asserted about*,
 which is precisely the evidence the minority fix had and the majority did not.
@@ -1050,9 +1049,7 @@ print(f"id uniqueness OK: {len(rows)} rows, {len(set(ids))} distinct ids")
 PY
 ```
 
-The v2.5.0 run wrote **1361 rows with 1256 distinct ids** and no such gate.
-Seven `config` ids appeared six times each with three distinct payloads among
-them; nine surplus rows were HIGH+.
+v2.5.0 had no such gate, and wrote ids several times with different payloads.
 
 ### 7.8.1 — Structure
 
@@ -1069,7 +1066,7 @@ Required per SARIF 2.1.0:
 rows carrying `annexed_to`** — those are enumeration legs of another finding
 (§7.2b) and get **no `results[]` row of their own**. Their content is not lost:
 each one appears in its parent's `properties.sibling_sites`, which is what
-carries the fix surface (the nine legs of a class, at exact line granularity)
+carries the fix surface (the many legs of a class, at exact line granularity)
 into the machine-readable output. **Orphan annexes DO get a row** — they are the
 only coverage of their area — carrying `properties.evidence_class =
 "heuristic_inventory"` and no `annexed_to`, which is how a consumer tells a lead

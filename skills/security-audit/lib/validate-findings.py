@@ -209,7 +209,7 @@ def evidence_discipline_errors(lineno: int, finding: dict,
     elif fc == "verified" and not _CITE_RE.search(str(finding.get("suggested_fix") or "")):
         # `verified` is the only value that buys anything downstream (§7.4b lets
         # it win a fix-contradiction), so it is the one that must be earned. In
-        # the measured case the CORRECT fix of six was the only one citing driver
+        # one case the CORRECT fix of several was the only one citing the driver's
         # source; an unearned `verified` hands the win to the wrong text.
         errs.append(
             f"line {lineno}: `fix_confidence: verified` requires a cited "

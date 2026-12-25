@@ -375,7 +375,7 @@
             "string",
             "null"
           ],
-          "description": "Test id/path of a regression test that FAILS against the vulnerable code. Required for state=verified (gate L3). A fix without a denial test is not mechanically proven — so 'fixed' was never mechanically proven and the class recurred on a different endpoint."
+          "description": "Test id/path of a regression test that FAILS against the vulnerable code. Required for state=verified (gate L3). A fix without a denial test is not mechanically proven, and the class can come back on a different endpoint."
         },
         "kind": {
           "type": [

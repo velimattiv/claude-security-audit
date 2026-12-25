@@ -51,7 +51,7 @@ Usage:
       [--partition <id>] [--out findings.jsonl] [--quiet]
 
 Inputs may be passed positionally (classified by their top-level keys, so
-`tests/fixtures/egress/album-bug/*.json` works) or via explicit flags.
+`tests/fixtures/egress/export-bug/*.json` works) or via explicit flags.
 
 Exit codes:
   0  clean — coverage satisfied, no HIGH/CRITICAL deficit
@@ -75,7 +75,7 @@ GATE_NONE, GATE_AUTHN, GATE_AUTHZ, GATE_VERIFIED = 0, 1, 2, 3
 _RANK_KEYWORDS = [
     # (rank, [keywords]) — checked high-to-low; first hit wins.
     (GATE_VERIFIED, ["2fa", "mfa", "otp", "verif", "step-up", "step up",
-                     "__sv", "sv_", "email code", "email-code", "share gate",
+                     "email code", "email-code", "share gate",
                      "share-gate", "second factor"]),
     (GATE_AUTHZ, ["role", "rbac", "admin", "permission", "scope", "canaccess",
                   "can_access", "owner", "ownership", "tenant", "org", "acl",
@@ -111,8 +111,7 @@ DEFAULT_LAYER = "http"
 # Ordered; first match wins. Specific beats generic — `server/workers/` must be
 # read as a worker before `server/` is read as an HTTP handler.
 #
-# `app/` is the trap. It is the browser directory in Nuxt (the calibration
-# target) and server code in Rails (`app/controllers`), Laravel (`app/Http`),
+# `app/` is the trap. It is the browser directory in Nuxt and server code in Rails (`app/controllers`), Laravel (`app/Http`),
 # Flask and FastAPI. So `app/` alone means nothing here: the browser rule matches
 # `app/` only when followed by a client-shaped subdirectory, and Rails/Laravel's
 # server subdirectories are claimed explicitly above it. Anything unrecognised
@@ -321,7 +320,7 @@ _CAPABILITY_ONLY = ["none", "public", "open", "unauthenticated", "anonymous",
 # must rank GATE_NONE even though it contains positive keywords ("no role check"
 # contains "role"; "unauthenticated" contains "auth"). Negation dominates. The
 # failure direction is deliberately conservative: an ambiguous/negated gate is
-# treated as NO gate, so we over-flag (triaged) rather than miss (the album bug).
+# treated as NO gate, so we over-flag (triaged) rather than miss a bypass.
 # This makes the ranker robust to free text instead of depending on the agent
 # writing the one magic value "none".  [v2.4 P0-1 fix]
 _NEGATION = ["none", "no ", "no-", "not ", "without", "missing", "absent",
@@ -470,8 +469,8 @@ def classify_inputs(paths):
 # failed to match their inventory entries and the coverage gate raised phantom
 # failures. This function is also imported by validate-collection-scoping.py
 # (`_norm = _ve._norm`), so it was one bug in two validators; together with bug 2
-# (no ignore file) it produced 64 phantom coverage failures that MASKED 7 real
-# credential gaps and 129 real collection gaps. A fail-closed gate failing in the
+# (no ignore file) it produced many phantom coverage failures that MASKED several real
+# credential gaps and many real collection gaps. A fail-closed gate failing in the
 # noisy direction is precisely how a fail-closed gate stops being trusted.
 _LEADING_DOTSLASH = re.compile(r"^(?:\./)+")
 
@@ -685,7 +684,7 @@ def coverage_failures(sinks_doc, creds_doc, candidates):
             f"UNACCOUNTED candidate {cand.get('kind', '?')} at {cf}"
             f"{':' + str(cl) if cl else ''} — no sink/credential/dismissal within "
             f"{_COVERAGE_LINE_TOLERANCE} lines. The agent must classify every "
-            "candidate (silent omission is how the original bug survived)."
+            "candidate (what is left out silently is never checked)."
         )
     return fails
 
@@ -740,8 +739,8 @@ _CRED_PATTERNS = re.compile(
 # broad by doctrine (recall over precision; the agent prunes into dismissed[]),
 # but `writeFileSync` is not a rare shape — an unqualified sweep would add
 # hundreds of candidates to a fail-closed coverage gate, and story 2.8 is the
-# record of what happens when that gate gets noisy: 64 phantom failures masked 7
-# real credential gaps and 129 real collection gaps. So a filesystem write only
+# record of what happens when that gate gets noisy: many phantom failures masked several
+# real credential gaps and many real collection gaps. So a filesystem write only
 # becomes a candidate when the same line also names something credential-shaped,
 # which is exactly the case the triage found. The residual gap is stated in
 # lib/egress-detection.md rather than papered over: a credential persisted via a

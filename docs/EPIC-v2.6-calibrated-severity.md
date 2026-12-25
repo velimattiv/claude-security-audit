@@ -390,8 +390,8 @@ The 17 mechanical **findings** the triage returned REAL or ACCEPTED_RISK. Severa
 produced an R2 and an R3 row at the same line, so there are fewer sites than findings.
 After the Wave 2b re-cast these become annex legs rather than findings, but **every one
 of these sites must still appear somewhere in the output**. The recall-floor test in
-`tests/test-egress.sh` checks this on example code with the same shapes: rows of R2, R3
-and R5, and one of C5, where a record is loaded first and checked afterwards.
+`tests/test-egress.sh` checks this on example code with the same shapes: rows of R2, R3,
+R5 and R6.
 
 **A silent drop here is a recall regression and blocks the release**, regardless
 of how good the precision number looks.

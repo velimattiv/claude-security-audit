@@ -50,7 +50,7 @@ LIB="skills/security-audit/lib"
 C="python3 $LIB/compose-attack-paths.py"
 FIX="tests/fixtures/attack-paths"
 NOW="2026-07-25T00:00:00Z"
-PROFILE="tests/fixtures/collection-scoping/directory-bug/profile.json"
+PROFILE="tests/fixtures/collection-scoping/list-bug/profile.json"
 fails=0
 ok() { printf "  ok: %s\n" "$*"; }
 bad() { printf "  FAIL: %s\n" "$*" >&2; fails=$((fails + 1)); }
@@ -129,7 +129,7 @@ echo "$out" | grep -q "disappeared_unexplained" \
   && ok "a vanished HIGH is itself a finding" || bad "disappeared HIGH not flagged"
 
 # A disappeared finding whose file changed is explained, not flagged.
-printf 'server/api/s/[shortId]/verify.get.ts\n' > /tmp/ap-changed.txt
+printf 'src/exports/unlock.ts\n' > /tmp/ap-changed.txt
 out="$($C $FIX/ratchet/findings.jsonl --baseline $FIX/ratchet/baseline.json \
         --changed-files /tmp/ap-changed.txt --run-id run-2026-07-25 --now "$NOW" 2>&1)"
 echo "$out" | grep -q "disappeared_unexplained" \
@@ -188,7 +188,7 @@ r['line'] = 41                # an import was added above the handler
 with open(sys.argv[1], 'w') as f:
     f.write(json.dumps(r) + "\n")
 EOF
-printf 'server/api/albums/[id]/rendered.get.ts\nserver/api/assets/proxy.get.ts\nserver/api/s/[shortId]/verify.get.ts\n' > "$tmp_ch"
+printf 'src/albums/zip.ts\nsrc/gateway/previews.ts\nsrc/exports/unlock.ts\n' > "$tmp_ch"
 out="$($C "$tmp_drift" --baseline $FIX/ratchet/baseline.json --changed-files "$tmp_ch" \
         --run-id run-2026-07-25 --now "$NOW" 2>&1)"; rc=$?
 { [ "$rc" -eq 1 ] && echo "$out" | grep -q "Unjustified severity downgrade"; } \
@@ -201,7 +201,7 @@ echo "$out" | grep -q "explained only at file granularity" \
   || bad "bare-path --changed-files silently explains a vanished HIGH"
 
 # With a line RANGE that does not cover the finding, it is not explained at all.
-printf 'server/api/s/[shortId]/verify.get.ts:900-910\n' > "$tmp_ch"
+printf 'src/exports/unlock.ts:900-910\n' > "$tmp_ch"
 out="$($C $FIX/ratchet/findings.jsonl --baseline $FIX/ratchet/baseline.json \
         --changed-files "$tmp_ch" --run-id run-2026-07-25 --now "$NOW" 2>&1)"
 echo "$out" | grep -q "disappeared_unexplained" \
@@ -296,7 +296,7 @@ ids = {e['id'] for e in s['suppressed_escalations']}
 assert ids == {'app:auth:0001', 'app:idor:0002', 'app:secret_sprawl:0004'}, ids
 e = [x for x in s['suppressed_escalations'] if x['id'] == 'app:idor:0002'][0]
 assert e['would_have_been'] == 'CRITICAL' and e['blocked_by'] == 'app:auth:0001'
-assert 'isPreviewEnv' in e['evidence'], "the blocking cite is not carried"
+assert 'DEMO_LOGIN' in e['evidence'], "the blocking cite is not carried"
 EOF
 then ok "unreachable: escalation_suppressed_by + cite reach the finding and the summary"
 else bad "unreachable: suppression provenance not recorded"
@@ -366,7 +366,7 @@ sys.exit(0 if not s['suppressed_escalations'] else 1)" \
 # --- 4e. Wave 2b: the annex ---------------------------------------------------
 # Of the 17 TRUE mechanical findings in the calibrated run, 15 were restatements
 # of a deep-dive finding on the same line, and the rules surfaced no unique
-# CRITICAL. But they enumerated a credential-exfil class's nine legs at exact
+# CRITICAL. But they enumerated one class's many legs at exact
 # line granularity, which no agent did. So: re-cast, don't delete.
 out="$($C $FIX/annex/findings.jsonl --profile "$PROFILE" --now "$NOW" \
         --rewrite /tmp/ap-annex.jsonl --json-summary /tmp/ap-annex.json 2>&1)"; rc=$?

@@ -1,8 +1,8 @@
 {
-  "_comment": "Deterministic extractor output. The asset-proxy middleware AND the external endpoint are real egress candidates the agent FAILED to inventory in sinks.json. The coverage gate MUST fail-closed on them — a silent omission is exactly how the original bug survived.",
+  "_comment": "Deterministic extractor output. The previews proxy AND the progress stream are real egress candidates that the agent did NOT inventory in sinks.json. The coverage gate MUST fail closed on them: what is left out without a word is never checked.",
   "candidates": [
-    {"file": "server/api/albums/[id]/rendered/[...].get.ts", "line": 18, "kind": "file"},
-    {"file": "server/api/albums/[id]/external/[...].get.ts", "line": 22, "kind": "file"},
-    {"file": "server/middleware/02.album-asset-proxy.ts", "line": 14, "kind": "proxy"}
+    {"file": "src/exports/download.ts", "line": 10, "kind": "file"},
+    {"file": "src/gateway/previews.ts", "line": 4, "kind": "proxy"},
+    {"file": "src/live/progress.ts", "line": 3, "kind": "sse"}
   ]
 }

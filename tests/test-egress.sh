@@ -3,7 +3,7 @@
 # reconciliation (scripts/validate-egress.py). CI-runnable, no Claude needed.
 #
 # Asserts:
-#   1. The album-bug fixture (control minted at the resolve layer, never consumed
+#   1. The export-bug fixture (control minted at the resolve layer, never consumed
 #      on the byte-serving sinks) is CAUGHT: exit 1, >=1 CRITICAL, and rules
 #      R5 (cross-layer), R4 (theatre), R3 (capability-only) all fire.
 #   2. The omitted-sink fixture (agent failed to inventory two real candidates)
@@ -65,24 +65,24 @@ PYEOF
 
 echo "=== Authorized-Egress deterministic test ==="
 
-# --- 1. album-bug: caught AND precise (exact finding set, zero FPs) ----------
-out="$($V $FIX/album-bug/*.json --partition album --out /tmp/egress-test.jsonl 2>&1)"
+# --- 1. export-bug: caught AND precise (exact finding set, zero FPs) ----------
+out="$($V $FIX/export-bug/*.json --partition exports --out /tmp/egress-test.jsonl 2>&1)"
 rc=$?
-[ "$rc" -eq 1 ] && ok "album-bug exits 1" || bad "album-bug exit=$rc (want 1)"
+[ "$rc" -eq 1 ] && ok "export-bug exits 1" || bad "export-bug exit=$rc (want 1)"
 total=$(grep -c . /tmp/egress-test.jsonl)
 crit=$(grep -c '"severity": "CRITICAL"' /tmp/egress-test.jsonl)
 inv=$(grep -c "Invoice" /tmp/egress-test.jsonl)
 r1=$(grep -c "validate-egress.py:R1\b" /tmp/egress-test.jsonl)
-[ "$total" -eq 7 ] && ok "album-bug exact finding count (7)" || bad "album-bug count=$total (want 7)"
-[ "$crit" -eq 3 ]  && ok "album-bug exactly 3 CRITICAL" || bad "album-bug CRITICAL=$crit (want 3)"
+[ "$total" -eq 4 ] && ok "export-bug exact finding count (4)" || bad "export-bug count=$total (want 4)"
+[ "$crit" -eq 2 ]  && ok "export-bug exactly 2 CRITICAL" || bad "export-bug CRITICAL=$crit (want 2)"
 # PRECISION: Invoice is correctly gated (role:billing + X-API-Key in middleware)
 # — it MUST produce zero findings. This is the P0-3 false-positive regression.
-[ "$inv" -eq 0 ]   && ok "album-bug: zero FPs on correctly-gated Invoice" || bad "album-bug: $inv FP(s) on Invoice"
+[ "$inv" -eq 0 ]   && ok "export-bug: zero FPs on correctly-gated Invoice" || bad "export-bug: $inv FP(s) on Invoice"
 # R1 (substring-consumption) was removed as unsound — it must never appear.
-[ "$r1" -eq 0 ]    && ok "album-bug: no unsound R1 findings" || bad "album-bug: R1 reappeared ($r1)"
+[ "$r1" -eq 0 ]    && ok "export-bug: no unsound R1 findings" || bad "export-bug: R1 reappeared ($r1)"
 for rule in R5 R3; do
   echo "$out" | grep -q "validate-egress.py:$rule" \
-    && ok "album-bug fires $rule" || bad "album-bug missing $rule"
+    && ok "export-bug fires $rule" || bad "export-bug missing $rule"
 done
 grep -q "resolve-layer surface" /tmp/egress-test.jsonl \
   && ok "R5 traces gate to resolve layer" || bad "R5 missing resolve-layer trace"
@@ -111,7 +111,7 @@ out="$($V $FIX/line-mask/*.json --partition lm 2>&1)"; rc=$?
   || bad "line-mask: file-granular fail-open regression"
 
 # --- 2. omitted-sink fails the coverage gate fail-closed --------------------
-out="$($V $FIX/omitted-sink/*.json --partition album 2>&1)"
+out="$($V $FIX/omitted-sink/*.json --partition exports 2>&1)"
 rc=$?
 [ "$rc" -eq 1 ] && ok "omitted-sink exits 1" || bad "omitted-sink exit=$rc (want 1)"
 echo "$out" | grep -q "UNACCOUNTED" \
@@ -130,7 +130,7 @@ else
 fi
 
 # --- 4. extractor recall over the synthetic source app ----------------------
-# The adversarial review's sharpest point: the album-bug fixture stubs the hard
+# The adversarial review's sharpest point: the export-bug fixture stubs the hard
 # step (source -> inventory). This asserts the deterministic extractor actually
 # SEES sinks of every modality in real source — if it can't see a sink, the
 # fail-closed coverage gate can't demand it.
@@ -277,7 +277,7 @@ sh_crit=$(grep "GuestAccess" $TMP/kind.jsonl | grep -c '"severity": "CRITICAL"' 
   || bad "2.6: the cap is blanket — it silenced a real rank-3 floor too"
 
 # 6d. Story 2.7 — gate_rank_hint is the authority, the keyword ranker a fallback.
-# The fixture's enforced_gate is verbatim from a row the calibrated run filed
+# The fixture's enforced_gate is like a row that the calibrated run filed
 # CRITICAL/CONFIRMED: a paragraph of genuine correct hardening containing none of
 # the ranker's keywords. Unrecognised text ranks 0, and rank-0-under-a-rank-2-
 # floor is CRITICAL — so the more precisely an analyst described a real control,

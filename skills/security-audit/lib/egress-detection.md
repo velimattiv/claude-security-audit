@@ -155,8 +155,8 @@ scrollback capture it verbatim.
    doctrine (recall over precision, the agent prunes into `dismissed[]`), but
    `writeFileSync` is not a rare shape and an unqualified sweep would add
    hundreds of rows to a *fail-closed* gate. Story 2.8 is the record of what
-   happens then: 64 phantom coverage failures masked 7 real credential gaps and
-   129 real collection gaps. So the extractor raises a `local_fs` candidate only
+   happens then: many phantom coverage failures masked several real credential gaps and
+   many real collection gaps. So the extractor raises a `local_fs` candidate only
    when the write line **also** names something credential-shaped
    (`token|secret|credential|api_key|bearer|oauth|session|cookie|private_key|…`).
    A credential persisted through a variable bound on an earlier line will not be
@@ -247,8 +247,8 @@ deficit; a credential with **zero readers anywhere** is flagged as theatre (R4).
   fallback. **Set it whenever a real control does not read like
   `role`/`session`/`2fa`.** Unrecognised text ranks NONE, and a rank-0 branch
   under a rank-2 floor is filed CRITICAL, so before v2.6 *the more precisely you
-  described a real control, the more likely it was filed CRITICAL*. This gate
-  text was filed CRITICAL in the calibrated run:
+  described a real control, the more likely it was filed CRITICAL*. A text
+  like this was filed CRITICAL in the calibrated run:
 
   > "written with 0600 to a temporary file and renamed in one step; a file that
   > changed in the meantime is left alone; invalid JSON stops the write"
@@ -280,7 +280,7 @@ deficit; a credential with **zero readers anywhere** is flagged as theatre (R4).
   flag and glob semantics as `validate-partition-coverage.py`. Before v2.6 only
   that one validator read it, so a calibrated run demanded inventory entries for
   an unrelated repository the operator had cloned under `tmp/`. That, plus a
-  `_norm` bug that rewrote `.output/` to `output/`, produced **64 phantom
-  coverage failures which masked 7 real credential gaps and 129 real collection
+  `_norm` bug that rewrote `.output/` to `output/`, produced **many phantom
+  coverage failures which masked several real credential gaps and many real collection
   gaps** — a fail-closed gate failing in the *noisy* direction is the specific way
   a fail-closed gate stops being trusted.

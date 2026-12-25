@@ -37,14 +37,12 @@ rows to me?*
 A shape that a full audit with every scanner can miss:
 
 ```ts
-export default defineEventHandler(async (event) => {
-  const session = await requireRole(event, 'reader')            // the gate EXISTS
-  ...
-  .where(and(eq(albums.scope, 'user'), isNull(albums.deletedAt)))  // no owner predicate
-  ...
-  const tree = markWritable(rawTree, session)                  // decorates, never filters
-  return { data: tree }
-})
+export default handler(async (request) => {
+  const session = await requireRole(request, 'member')         // the gate EXISTS
+  const rows = await db.select().from(albums)
+    .where(eq(albums.kind, 'private'))                         // no owner predicate
+  return rows.map(r => ({ ...r, canEdit: r.ownerId === session.user.id }))
+})                                                             // decorates, never filters
 ```
 
 Every authenticated user receives a list of **every** other user's private
@@ -57,12 +55,11 @@ Three things make this hard for a conventional lens, and each is a rule below:
    negation-aware auth ranking does not fire — it fires on *absent* or
    *ambiguous* gates. The defect is that **authentication was used where per-row
    authorization was required**.
-2. **The `WHERE` clause is not empty.** `scope = 'user'` and `deletedAt IS NULL`
-   are predicates — they constrain *which* rows, not *whose*. A "has a WHERE
+2. **The `WHERE` clause is not empty.** `kind = 'private'` is a predicate, but it
+   constrains *which* rows, not *whose*. A "has a WHERE
    clause" check passes.
 3. **A permission is computed per row and attached rather than applied.**
-   `markWritable` returns `{...node, canWrite: false}` for rows the caller may
-   not even see.
+   The caller gets `canEdit: false` on rows they should not even see.
 
 ## Invariants to verify
 
@@ -113,17 +110,17 @@ Caller-derived tokens: `session.*`, `current_user`, `req.user`, `ctx.user`,
 
 ```typescript
 // Drizzle
-.where(and(eq(albums.scope, 'user'), isNull(albums.deletedAt)))     // literals only
+.where(eq(albums.kind, 'private'))     // a literal only
 ```
 ```python
 # Django — filter present, caller absent
-Album.objects.filter(scope="user", deleted_at__isnull=True)
+Album.objects.filter(kind="private")
 ```
 ```ruby
-Album.where(scope: "user")
+Album.where(kind: "private")
 ```
 ```php
-Album::where('scope', 'user')->get();
+Album::where('kind', 'private')->get();
 ```
 → **HIGH** / `CWE-1220` / `API1:2023` / `A01:2025` when the entity has
 `owner_cols` or `pii_cols`; **MEDIUM** otherwise. Use `CWE-359` instead of
@@ -144,8 +141,8 @@ boolean (`can*`, `is*Allowed`, `*Permitted`, `readOnly`) with **no `.filter()`
 on the same collection**.
 
 ```typescript
-const tree = rawTree.map(n => ({ ...n, canWrite: userCanWrite(n, session) }))
-return { data: tree }          // never filtered
+const marked = rows.map(r => ({ ...r, canEdit: mayEdit(r, session) }))
+return { data: marked }        // never filtered
 ```
 → **HIGH** / `CWE-863` / `A01:2025` when the collection was never read-filtered.
 Treat *write*-permission decoration on a collection that was never *read*-
@@ -174,8 +171,8 @@ resource **is present** — rather than absent or 404 — especially alongside a
 permission-shaped field asserted false:
 
 ```typescript
-expect(tree.children).toContainEqual(
-  expect.objectContaining({ name: "other-user-folder", canWrite: false })  // pins the bug
+expect(albums).toContainEqual(
+  expect.objectContaining({ owner: "another-member", canEdit: false })  // pins the bug
 )
 ```
 

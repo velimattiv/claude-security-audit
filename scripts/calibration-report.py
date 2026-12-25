@@ -10,7 +10,7 @@ calibration control recorded in
 
 WHY THIS EXISTS
     Audit tools are almost never measured. The v2.5.0 numbers in
-    `docs/EPIC-v2.6-calibrated-severity.md` §1.2 exist only because eight
+    `docs/EPIC-v2.6-calibrated-severity.md` §1.2 exist only because
     security engineers triaged 255 HIGH-or-above findings by hand. That
     is not repeatable. This script turns the *next* calibration into a
     command, so a rule-family regression is caught by the tool rather

@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "skill_version": "2.5.0",
+  "audit_id": "fixture-list-bug",
+  "generated_at": "2026-07-25T00:00:00Z",
+  "notes": [
+    "The collection inventory an agent would write for this source app. Every row is honest: the point is that an honest inventory of the wrong handler still trips the rules, with no hint from an operator."
+  ],
+  "collections": [
+    {
+      "id": "albums-list",
+      "surface_id": "app:http:0001",
+      "partition": "src",
+      "handler_file": "src/albums/list.ts",
+      "line": 11,
+      "framework": "Express",
+      "method": "GET",
+      "path": "/albums",
+      "entity": "Album",
+      "returns": "collection",
+      "row_scope": "unscoped",
+      "scope_evidence": null,
+      "endpoint_gate": "requireRole(request, 'member'): signed in, with the member role",
+      "roles_required": [
+        "member"
+      ],
+      "decorates_permission": true,
+      "decoration_fields": [
+        "canEdit"
+      ],
+      "filters_after_decoration": false,
+      "row_owner_col": "ownerId",
+      "coverage": "complete",
+      "notes": "WHERE binds albums.kind='private': a literal, no predicate that names the caller."
+    },
+    {
+      "id": "albums-recent",
+      "surface_id": "app:http:0002",
+      "partition": "src",
+      "handler_file": "src/albums/recent.ts",
+      "line": 9,
+      "framework": "Express",
+      "method": "GET",
+      "path": "/albums/recent",
+      "entity": "Album",
+      "returns": "collection",
+      "row_scope": "unscoped",
+      "scope_evidence": null,
+      "endpoint_gate": "requireAuth(request): signed in",
+      "roles_required": [],
+      "decorates_permission": false,
+      "decoration_fields": [],
+      "filters_after_decoration": false,
+      "row_owner_col": "ownerId",
+      "coverage": "complete",
+      "notes": "The sibling endpoint. 'Fix the pattern in one place' is what leaves this behind."
+    },
+    {
+      "id": "me-albums",
+      "surface_id": "app:http:0003",
+      "partition": "src",
+      "handler_file": "src/me/albums.ts",
+      "line": 9,
+      "framework": "Express",
+      "method": "GET",
+      "path": "/me/albums",
+      "entity": "Album",
+      "returns": "collection",
+      "row_scope": "caller_bound",
+      "scope_evidence": {
+        "file": "src/me/albums.ts",
+        "line": 10,
+        "predicate": "eq(albums.ownerId, session.user.id)"
+      },
+      "endpoint_gate": "requireAuth(request): signed in",
+      "roles_required": [],
+      "decorates_permission": false,
+      "decoration_fields": [],
+      "filters_after_decoration": false,
+      "row_owner_col": "ownerId",
+      "coverage": "complete",
+      "notes": "Correctly scoped — the precision control. Any finding here is a false positive."
+    },
+    {
+      "id": "products-index",
+      "surface_id": "app:http:0004",
+      "partition": "src",
+      "handler_file": "src/products/list.ts",
+      "line": 8,
+      "framework": "Express",
+      "method": "GET",
+      "path": "/products",
+      "entity": "Product",
+      "returns": "collection",
+      "row_scope": "public_allowlisted",
+      "scope_evidence": null,
+      "endpoint_gate": "none",
+      "roles_required": [],
+      "decorates_permission": false,
+      "decoration_fields": [],
+      "filters_after_decoration": false,
+      "row_owner_col": null,
+      "coverage": "complete",
+      "notes": "Product is on profile.public_resources — unscoped by design, must not be flagged."
+    }
+  ],
+  "dismissed": []
+}

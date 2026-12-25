@@ -72,7 +72,7 @@
           "roles_required": { "type": "array", "items": { "type": "string" } },
           "decorates_permission": {
             "type": "boolean",
-            "description": "True when the handler computes a permission PER ROW and attaches it to the response (canWrite / isEditable / *Permitted). The 'authorization by decoration' antipattern."
+            "description": "True when the handler computes a permission PER ROW and attaches it to the response (canEdit / isEditable / *Permitted). The 'authorization by decoration' antipattern."
           },
           "decoration_fields": { "type": "array", "items": { "type": "string" } },
           "filters_after_decoration": {

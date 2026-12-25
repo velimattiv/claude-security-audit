@@ -1,0 +1,34 @@
+{
+  "schema_version": 2,
+  "skill_version": "2.4.0",
+  "audit_id": "fixture-export-bug",
+  "generated_at": "2026-06-19T00:00:00Z",
+  "by_category": {"http": 1},
+  "flags_summary": {},
+  "surfaces": [
+    {
+      "id": "exports:http:status",
+      "partition": "exports",
+      "category": "http",
+      "method": "GET",
+      "path": "/exports/{jobNo}",
+      "registration_file": "src/exports/status.ts",
+      "handler_file": "src/exports/status.ts",
+      "line_range": [6, 12],
+      "handler_hash": null,
+      "auth_required": true,
+      "auth_middleware": ["pinIsValid"],
+      "roles_required": [],
+      "params": [{"name": "jobNo", "source": "path", "sensitive": false}],
+      "trust_zone": "public",
+      "data_ops": ["read"],
+      "framework": "Express",
+      "serves_resource": "Statement",
+      "intended_gate": "one-time PIN (OTP) of the member who asked for the export",
+      "emits_bytes": false,
+      "guarded_paths": [
+        {"branch_id": "pin", "condition": "valid export_pin", "enforced_gate": "one-time PIN (OTP)", "serves_bytes": false}
+      ]
+    }
+  ]
+}

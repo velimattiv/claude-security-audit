@@ -3,15 +3,15 @@
   "skill_version": "2.4.0",
   "sinks": [
     {
-      "id": "album:sink:rendered",
-      "sink_file": "server/api/albums/[id]/rendered/[...].get.ts",
-      "line": 18,
+      "id": "exports:sink:download",
+      "sink_file": "src/exports/download.ts",
+      "line": 10,
       "kind": "file",
-      "framework": "Nuxt",
-      "serves_resource": "Album",
-      "reachable_via": ["/api/albums/{id}/rendered/index.html"],
+      "framework": "Express",
+      "serves_resource": "Statement",
+      "reachable_via": ["/exports/{jobNo}/file"],
       "guarded_paths": [
-        {"branch_id": "authed", "condition": "session present", "enforced_gate": "role:viewer + canAccessAlbum", "serves_bytes": true}
+        {"branch_id": "owner", "condition": "signed in", "enforced_gate": "role:member + owner of the job", "serves_bytes": true}
       ],
       "coverage": "complete"
     }

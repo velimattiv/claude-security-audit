@@ -32,7 +32,7 @@ went in.
 - The cost estimate includes the leading session, and prices readers higher.
 - Agents that judge every list query start only with `inventory.py split --judge-lists`.
   Everyone else's reviewers get the list of queries instead.
-- Older documents and examples no longer describe the codebases behind them. The lessons stay, the examples are invented.
+- Examples in documents, prompts and tests are generic.
 
 ### Fixed
 
@@ -340,8 +340,8 @@ them as noise.
 
 ## [2.6.0] — 2026-07-31
 
-**Calibrated severity.** The first release measured against ground truth. Eight
-security engineers triaged the HIGH-or-above findings from a v2.5.0
+**Calibrated severity.** The first release measured against ground truth.
+Security engineers triaged the HIGH-or-above findings from a v2.5.0
 full-mode run against the real code — 255 verdicts — and recorded what the
 audit had missed. An adversarial reviewer then attacked the remediation plan built
 from the triage. See `docs/EPIC-v2.6-calibrated-severity.md`.

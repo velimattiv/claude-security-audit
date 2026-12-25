@@ -330,7 +330,7 @@ gate-deficit via rules R2-R5:
 - **R2** — R served by ≥2 sinks with differing min-branch gates ⇒ the weaker is a deficit (CWE-862).
 - **R3** — a byte-serving branch that is ungated / gated only by "identifier known" on a sensitive R (CWE-639/441).
 - **R4** — a credential minted (writers≠∅) but with **zero readers anywhere** — pure theatre (CWE-862). (Reader-based, NOT substring — a credential consumed in middleware is correctly NOT flagged.)
-- **R5** — R's strongest gate sits only on a resolve/identify surface (not a byte sink) ⇒ flag every byte-serving sink for R (CWE-862). 
+- **R5** — R's strongest gate sits only on a resolve/identify surface (not a byte sink) ⇒ flag every byte-serving sink for R (CWE-862).
 
 > **How gates are ranked (controlled, negation-aware).** `enforced_gate` /
 > `intended_gate` free text is ranked NONE < AUTHN < AUTHZ < VERIFIED by keyword,

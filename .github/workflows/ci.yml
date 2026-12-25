@@ -71,8 +71,8 @@ jobs:
 
       - name: Collection-scoping + partition-coverage gates (v2.5)
         run: |
-          # The directory-bug fixture reproduces the handler that passed a full v2.4
-          # audit with a clean bill. It must be caught with no operator hint,
+          # The list-bug fixture has the shape of a handler that a full v2.4
+          # audit gives a clean bill. It must be caught with no operator hint,
           # with zero false positives on the correctly-scoped and public
           # endpoints, and an omitted collection must fail the gate fail-closed.
           bash tests/test-collection-scoping.sh

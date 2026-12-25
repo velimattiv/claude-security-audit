@@ -7,20 +7,18 @@ WHY THIS EXISTS
 A full audit with v2.4.0 and all scanners could return a clean bill for a
 handler of this shape:
 
-    export default defineEventHandler(async (event) => {
-      const session = await requireRole(event, 'reader')        // gate EXISTS
-      ...
-      .where(and(eq(albums.scope, 'user'), isNull(albums.deletedAt)))  // no owner predicate
-      ...
-      const tree = markWritable(rawTree, session)              // decorates, never filters
-      return { data: tree }
-    })
+    export default handler(async (request) => {
+      const session = await requireRole(request, 'member')     // gate EXISTS
+      const rows = await db.select().from(albums)
+        .where(eq(albums.kind, 'private'))                     // no owner predicate
+      return rows.map(r => ({ ...r, canEdit: r.ownerId === session.user.id }))
+    })                                                         // decorates, never filters
 
 Any authenticated user receives every other user's private resources. Three
 mechanisms each passed it, for three independent reasons:
 
   1. The Phase-2 surface inventory records gate PRESENCE (`auth_required: true`,
-     `roles_required: ['reader']`, `flags: []`). No field could express that
+     `roles_required: ['member']`, `flags: []`). No field could express that
      *authentication was used where per-row authorization was required*.
   2. The Phase-6 egress reconciliation admits only BYTE-emitting sinks. This
      handler returns JSON, so it never entered the sink inventory. A JSON list of
@@ -150,7 +148,7 @@ _CALLER_TOKENS = (
 # The RLS-GUC pre-pass. `current_setting('app.user_member_id', true)` is the
 # canonical Postgres way to say "the caller", and the caller's identity is
 # spelled INSIDE A SINGLE-QUOTED LITERAL — precisely what _strip_literals is
-# built to discard, and rightly so for `eq(albums.scope, 'session')`. The v2.6
+# built to discard, and rightly so for `eq(albums.kind, 'session')`. The v2.6
 # calibration run measured every RLS-scoped handler in the corpus scoring as
 # NOT caller-bound for exactly this reason, so C5 fired and C1 followed it.
 # predicate_binds_caller therefore scores this shape on the RAW text, before any
@@ -400,7 +398,7 @@ def coverage_failures(collections_doc, candidates):
             f"UNACCOUNTED candidate {cand.get('kind', '?')} at {cf}"
             f"{':' + str(cl) if cl else ''} — no collections[] row or dismissal "
             f"within {_COVERAGE_LINE_TOLERANCE} lines. Every list-query candidate "
-            "must be classified (silent omission is how the original bug survived)."
+            "must be classified (what is left out silently is never checked)."
         )
     return fails
 
@@ -458,9 +456,9 @@ def _statement_at(lines, idx):
     Forward-only is the whole point. Scoring a +/-3 window around the cited line
     reintroduced the exact bug this file exists to catch: in
 
-        const session = await requireRole(event, 'reader')   <- 2 lines above
+        const session = await requireRole(request, 'member')   <- 2 lines above
         const rows = await db.select().from(albums)
-          .where(and(eq(albums.scope, 'user'), isNull(albums.deletedAt)))
+          .where(eq(albums.kind, 'private'))
 
     the word `session` from the unrelated auth gate leaked into the window and
     scored the literal-only predicate as caller-bound. The gate is always ABOVE
@@ -783,7 +781,7 @@ def _strip_literals(text):
     """Blank string literals and line comments, preserving length.
 
     A quoted value is data, never a caller reference: without this,
-    `eq(albums.scope, 'session')` scores caller-bound because the component
+    `eq(albums.kind, 'session')` scores caller-bound because the component
     splitter discards the quotes and `session` becomes an ordinary token.
     Template literals are the exception the v2.6 calibration forced; see
     _scan_template.
@@ -812,7 +810,7 @@ def predicate_binds_caller(text):
         return False
     # PRE-PASS, before any literal is blanked. Postgres RLS spells the caller's
     # identity inside a single-quoted GUC name, so by the time _strip_literals
-    # has run — correctly, for `eq(albums.scope, 'session')` — the only evidence
+    # has run — correctly, for `eq(albums.kind, 'session')` — the only evidence
     # of caller binding in an RLS-scoped query is gone. Nothing downstream can
     # recover it, which is why this runs first rather than as another token.
     # …but the raw text still contains COMMENTS, and a commented-out GUC is not
@@ -1140,7 +1138,7 @@ def reconcile(collections_doc, profile, surface_doc, partition, source_root=None
 
         # --- C2b: the decoration counterpart to C5's anti-laundering check.
         # An inventory that says "no decoration here" while the handler is full
-        # of canWrite/isEditable fields and contains no filter at all is making a
+        # of canEdit/isEditable fields and contains no filter at all is making a
         # claim the source does not support. Bounded to POSSIBLE/MEDIUM because
         # the filter could live in a helper.
         if (source_root and not r.get("decorates_permission")
@@ -1232,8 +1230,8 @@ def reconcile(collections_doc, profile, surface_doc, partition, source_root=None
 
 
 # --- C4: does a test pin the insecure behaviour? ---------------------------
-# Matches both the object-literal form (`canWrite: false`) and the assertion
-# form (`expect(node.canWrite).toBe(false)`) — the `[)\].]*` hop is what lets the
+# Matches both the object-literal form (`canEdit: false`) and the assertion
+# form (`expect(row.canEdit).toBe(false)`) — the `[)\].]*` hop is what lets the
 # same pattern cover `).toBe(`.
 _PERM_FALSE_RE = re.compile(
     r"(can[A-Z]\w*|can_[a-z]\w*|is\w*(?:Allowed|Permitted|Editable|Writable)"

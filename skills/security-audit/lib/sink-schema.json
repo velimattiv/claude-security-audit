@@ -25,7 +25,7 @@
                      "graphql_field", "presigned_url", "websocket", "sse",
                      "template", "redirect", "async_job", "cdn",
                      "json_collection", "json_metadata", "identifier_list"],
-            "description": "v2.5 widened this from byte-emitting sinks only. A JSON list of other principals' identifiers IS an egress of sensitive data — UUIDs plus titles were the discovery half of an attack, and because the v2.4 enum admitted only byte sinks, the handler serving them never entered this inventory and the §6.19 reconciliation never evaluated it. Use json_collection for a list of entity rows, json_metadata for a single row's descriptive fields, identifier_list for bare ids/paths/slugs."
+            "description": "v2.5 widened this from byte-emitting sinks only. A JSON list of other principals' identifiers IS an egress of sensitive data — UUIDs plus titles are the discovery half of an attack, and because the v2.4 enum admitted only byte sinks, the handler serving them never entered this inventory and the §6.19 reconciliation never evaluated it. Use json_collection for a list of entity rows, json_metadata for a single row's descriptive fields, identifier_list for bare ids/paths/slugs."
           },
           "framework": { "type": "string" },
           "serves_resource": {
@@ -72,7 +72,7 @@
               "required": ["branch_id", "enforced_gate", "serves_bytes"],
               "properties": {
                 "branch_id": { "type": "string" },
-                "condition": { "type": "string", "description": "The branch's guard condition (e.g. 'an active shareLink exists')." },
+                "condition": { "type": "string", "description": "The branch's guard condition (e.g. 'the export job has finished')." },
                 "enforced_gate": {
                   "type": "string",
                   "description": "The authorization actually enforced on this branch, or 'none'. Free text. Ranked by `gate_rank_hint` when present, otherwise by keyword in validate-egress.py (gate_rank)."

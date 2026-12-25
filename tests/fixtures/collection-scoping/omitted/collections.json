@@ -4,29 +4,29 @@
   "audit_id": "fixture-omitted",
   "generated_at": "2026-07-25T00:00:00Z",
   "notes": [
-    "Fixture: the agent inventoried only the endpoints it found interesting and silently dropped server/api/content/directory.get.ts and server/api/albums/index.get.ts. Run against the directory-bug source-app, the fail-closed coverage gate must make that omission LOUD. Silence is exactly how the original bug survived three separate mechanisms."
+    "The agent listed only the endpoints it found interesting and left out src/albums/list.ts and src/albums/recent.ts without a word. The fail-closed coverage gate must say so loudly."
   ],
   "collections": [
     {
       "id": "me-albums",
-      "partition": "server-api",
-      "handler_file": "server/api/me/albums.get.ts",
-      "line": 11,
+      "partition": "src",
+      "handler_file": "src/me/albums.ts",
+      "line": 9,
       "entity": "Album",
       "returns": "collection",
       "row_scope": "caller_bound",
       "scope_evidence": {
-        "file": "server/api/me/albums.get.ts",
-        "line": 13,
+        "file": "src/me/albums.ts",
+        "line": 10,
         "predicate": "eq(albums.ownerId, session.user.id)"
       },
-      "endpoint_gate": "requireAuth(event) — authenticated session",
+      "endpoint_gate": "requireAuth(request): signed in",
       "coverage": "complete"
     }
   ],
   "dismissed": [
     {
-      "candidate": "server/api/products/index.get.ts:8",
+      "candidate": "src/products/list.ts:8",
       "reason": "Product is on profile.public_resources — a published catalogue."
     }
   ]

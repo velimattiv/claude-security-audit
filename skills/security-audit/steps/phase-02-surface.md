@@ -317,7 +317,7 @@ proceeding.
 > **v2.5 — sinks are not only byte sinks.** The sink inventory's `kind` enum now
 > admits `json_collection`, `json_metadata`, and `identifier_list`. A JSON list
 > of other principals' identifiers **is** an egress of sensitive data: UUIDs plus
-> titles were the discovery half of an attack, and because the v2.4 sink
+> titles are the discovery half of an attack, and because the v2.4 sink
 > inventory admitted only byte-emitting sinks, the handler that served them never
 > entered `phase-02-sinks.json` and §6.19 never evaluated it. If a surface emits
 > a resource's *identity or metadata* to someone who should not know the resource
@@ -368,9 +368,9 @@ of correct hardening could be filed CRITICAL for containing none of the ranker's
 still wrong:
 
 ```ts
-const session = await requireRole(event, 'reader')             // gate EXISTS
-  .where(and(eq(albums.scope, 'user'), isNull(albums.deletedAt))) // no owner predicate
-const tree = markWritable(rawTree, session)                    // decorates, never filters
+const session = await requireRole(request, 'member')           // gate EXISTS
+  .where(eq(albums.kind, 'private'))                           // no owner predicate
+return rows.map(r => ({ ...r, canEdit: r.ownerId === session.user.id })) // decorates, never filters
 ```
 
 Every field in §2.4 records gate **presence**. None can express *"authentication

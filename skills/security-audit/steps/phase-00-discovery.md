@@ -321,20 +321,20 @@ short link, mint a signed URL) that is often SEPARATE from the **content layer**
 that serves the bytes. When the content layer doesn't re-enforce the gate, you
 get the control-with-no-enforcer / capability-URL class (a second route that skips the check). Detect:
 
-- **Publish / share links**: routes like `/s/:shortId`, `/share/:token`,
-  `shareLink`, `shareToken`, columns `requireVerification` / `is_public` /
+- **Publish / share links**: routes like `/s/:code`, `/share/:token`,
+  `shareLink`, `shareToken`, columns `needs_pin` / `is_public` /
   `expires_at` on a share table.
 - **Signed / capability URLs**: `getSignedUrl`, `presign`, HMAC-signed query
   params, magic links.
 - **Verification gates**: email-code / 2FA / OTP on a share flow; a
-  verification cookie (`__sv_`-style) minted by a resolver.
+  cookie or token that says the check was passed (`share_ok`, `export_pin`).
 
 Emit into `access_mechanisms`:
 ```json
 {
   "detected": true,
   "kinds": ["publish_link", "verification"],
-  "evidence": ["server/api/s/[shortId].get.ts", "schema: shareLinks.requireVerification"]
+  "evidence": ["src/exports/unlock.ts", "schema: exports.needs_pin"]
 }
 ```
 Absent ⇒ none detected. This feeds Phase 2's egress inventory and the Phase 6
