@@ -114,7 +114,7 @@ copilot_cmd_block="$(awk '/copilot -p /,/^    \)/' "$E2E")"
 [ -n "$copilot_cmd_block" ] || bad "E2E runner has no Copilot HARNESS_CMD block"
 for flag in --autopilot --max-autopilot-continues --allow-all --no-ask-user \
   '--output-format json' '--stream on'; do
-  printf '%s\n' "$copilot_cmd_block" | grep -Fq -- "$flag" \
+  grep -Fq -- "$flag" <<<"$copilot_cmd_block" \
     || bad "Copilot HARNESS_CMD omits $flag"
 done
 grep -Fq '[ -e "$USER_SKILL_DIR" ] || [ -L "$USER_SKILL_DIR" ]' "$E2E" \
