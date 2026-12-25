@@ -19,6 +19,7 @@ from audit_common import (AUDIT, CUR, LIB, Partitions, die, load_sibling, now, r
                           read_jsonl, version, write_json)
 
 PER_AGENT = 130  # candidates one inventory agent reads carefully
+MAX_AGENTS = 12
 NOT_SERVED = re.compile(r"(^|/)(tests?|__tests__|spec|e2e|fixtures|migrations?|seeds?|scripts|tools|examples|docs)/|"
                         r"\.(test|spec)\.\w+$", re.I)
 
@@ -47,16 +48,25 @@ def split():
         else:
             by[c["file"]].append(c)
     total = sum(len(v) for v in by.values())
-    n = max(1, min(6, -(-total // PER_AGENT))) if total else 0
-    groups, run = defaultdict(list), 0
-    for f in sorted(by):
+    # fill one agent after the other; a file with more than one agent can take is split
+    parts = [(f, by[f][i:i + PER_AGENT]) for f in sorted(by) for i in range(0, len(by[f]), PER_AGENT)]
+    groups, size, left = [], PER_AGENT, 0
+    for f, mine in parts:
         s = route.get(f) or {}
-        groups[min(n - 1, run * n // total)].append({
+        if size + len(mine) > PER_AGENT:
+            if len(groups) == MAX_AGENTS:
+                left += len(mine)
+                continue
+            groups.append([])
+            size = 0
+        size += len(mine)
+        groups[-1].append({
             "handler_file": f, "partition": (P.of(f) or {}).get("id"), "surface_id": s.get("id"), "method": s.get("method"),
             "path": s.get("path"), "gates_seen": s.get("auth_middleware"),
-            "candidates": [{"line": c["line"], "snippet": c["snippet"][:110]} for c in by[f]]})
-        run += len(by[f])
-    for i, g in sorted(groups.items()):
+            "candidates": [{"line": c["line"], "snippet": c["snippet"][:110]} for c in mine]})
+    n = len(groups)
+    write_json(CUR / "lists-left.json", left)
+    for i, g in enumerate(groups):
         write_json(CUR / f"lists-in-{i + 1}.json", g)
     write_json(CUR / "lists-dismissed.json", dismissed)
 
@@ -84,6 +94,8 @@ def join():
         doc = read_json(out)
         rows += doc.get("collections") or []
         dismissed += doc.get("dismissed") or []
+    if left := read_json(CUR / "lists-left.json", 0):
+        gaps.append({"what": "list-scoping inventory", "why": f"{left} list queries are more than {MAX_AGENTS} agents take; nobody judged them one by one"})
     seen = defaultdict(int)
     for r in rows:
         seen[r.get("id")] += 1

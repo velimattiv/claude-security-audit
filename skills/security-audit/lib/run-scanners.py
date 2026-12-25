@@ -124,7 +124,9 @@ def tools(files):
 def find_wrapper():
     # Only from the skill's own clone. Looking in the audited repository would
     # let that repository choose what runs here.
-    roots = [os.environ.get("AUDIT_SKILL_REPO"), LIB.parents[2]]
+    # install-skill.sh notes where it was started from.
+    noted = LIB.parent / ".installed-from"
+    roots = [os.environ.get("AUDIT_SKILL_REPO"), LIB.parents[2], noted.read_text().strip() if noted.is_file() else None]
     for r in roots:
         p = Path(r or "/nonexistent") / "scripts/run-audit-in-container.sh"
         if p.is_file() and (shutil.which("podman") or shutil.which("docker")):
@@ -151,7 +153,8 @@ def run_one(name, spec, timeout, wrapper):
         return {**row, "status": "not_applicable", "invocation": "skipped", "notes": skip}
     if os.environ.get("AUDIT_FORCE_PATH_B") == "1" or not shutil.which(binary):
         if not (wrapper and name in WRAPPER_TOOLS):
-            return {**row, "status": "missing", "invocation": "skipped", "notes": f"{binary} is not installed"}
+            return {**row, "status": "missing", "invocation": "skipped", "notes": f"{binary} is not installed, and no container wrapper was found "
+                    "(it needs podman or docker, and AUDIT_SKILL_REPO=<clone of the skill>)"}
         cmd = ["bash", str(wrapper), "scan", "gitleaks-history" if name == "gitleaks-history" else binary]
         row["invocation"] = "path_b"
     t0 = time.time()

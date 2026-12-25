@@ -137,6 +137,12 @@ for required in SKILL.md VERSION manifest.yaml lib/validate-findings.py; do
   fi
 done
 
+# The container wrapper for the scanners stays in this clone. A project-scope copy
+# can be committed, so it gets no path of this machine.
+if [ "$SCOPE" = "user" ]; then
+  (cd "$(dirname "$0")/.." && pwd -P) > "$STAGE/.installed-from"
+fi
+
 if [ -e "$DEST" ] || [ -L "$DEST" ]; then
   mkdir -p "$(dirname "$BACKUP")"
   mv "$DEST" "$BACKUP"

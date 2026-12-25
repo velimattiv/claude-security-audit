@@ -60,13 +60,17 @@ only: it has not run on a large codebase yet. [docs/BENCHMARKS.md](docs/BENCHMAR
 - Semgrep could not start in the scanner container, and Trivy fell back to old checks:
   their folders were not writable.
 - An acceptance with a plain date as its expiry crashed the severity gate.
+- With rootless Podman or Docker, scanners in the container could not write their
+  results. They now run as the owner of the repository.
+- An installed skill finds the container wrapper of its clone by itself.
 
 ### Changed
 
 - **The review is built around a plain prompt.** On a benchmark application that
   found more than the skill's own dozen agents, for a fraction of the cost. Sonnet
   now reads everything plainly, and Opus reads it function by function.
-  Specialists run on large projects only. Projects up to 12,000 lines skip the inventory phases.
+  Specialists run on large projects only, and `top_n` limits just them: every area is
+  read, where v2 looked closely at eight. Projects up to 12,000 lines skip the inventory phases.
 - **The report starts with root causes.** Opus sorts every finding under the cause
   behind it and rates each cause twice: today, and without the control that stops it
   now. Sonnet then proves or disproves the findings of the serious ones.

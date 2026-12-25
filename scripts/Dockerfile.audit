@@ -75,6 +75,10 @@ RUN mkdir -p /home/audit/.local/bin && /usr/local/bin/install-scanners.sh
 # installing another one over it breaks Semgrep's own requirement.
 RUN python3 -c "import jsonschema"
 
+# The wrapper runs the image as whoever owns the audited repository, so that the
+# results can be written. That user must be able to read the tools in here.
+RUN chmod -R a+rX /home/audit
+
 # Mount points — actual mounts come from the wrapper at run time.
 #
 #   /target                 — target repo (read-only bind mount)

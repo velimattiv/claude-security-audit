@@ -504,10 +504,10 @@ claim to spot-check, not a result.
 
 ## v3.0 — lean audit
 
-### 34. No comparison with other tools yet
+### 34. Measured on small applications only
 
-The skill has no benchmark score, and the setup it uses by default was measured once,
-on one codebase. See [BENCHMARKS.md](BENCHMARKS.md).
+The benchmark scores in [BENCHMARKS.md](BENCHMARKS.md) are for applications of a few
+thousand lines. Nobody has measured what it misses on a large one.
 
 ### 35. The cost estimate rests on a few runs
 

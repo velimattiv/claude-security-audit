@@ -192,6 +192,21 @@ def compare(base):
     return (got["M"] + got["T"], got["A"], got["D"]), None
 
 
+def manifest_rows(base):
+    """The areas of a baseline. v2 wrote them without globs, and sometimes as an object."""
+    rows = (base or {}).get("partition_manifest") or []
+    if isinstance(rows, dict):
+        rows = rows.get("partitions") or [{"id": k, **v} for k, v in rows.items() if isinstance(v, dict)]
+    out = []
+    for p in rows if isinstance(rows, list) else []:
+        if not isinstance(p, dict) or not p.get("id") or not (p.get("paths_included") or p.get("path")):
+            continue
+        root = norm_path(p.get("path") or "").strip("/")
+        globs = p.get("paths_included") or (["**"] if root in ("", ".") else [root if Path(root).is_file() else f"{root}/**"])
+        out.append({"kind": "dir", "depth": "full", **p, "paths_included": globs})
+    return out
+
+
 def changes(mode, base_ref):
     base = load() if mode == "update" else None
     if not (CUR / "file-hashes.json").exists():
@@ -243,8 +258,8 @@ def changes(mode, base_ref):
     changed, added, removed = ([norm_path(f) for f in x] for x in delta)
 
     if not (CUR / "partitions.json").exists():
-        rows = (base or {}).get("partition_manifest") or []
-        if not rows or not rows[0].get("paths_included"):
+        rows = manifest_rows(base)
+        if not rows:
             die("write partitions.json first (phase 1); the baseline does not carry one")
         write_json(CUR / "partitions.json", {"schema_version": 2, "skill_version": version(), "audit_id": "from-baseline",
                                              "generated_at": now(), "notes": ["copied from the baseline"], "partitions": rows,

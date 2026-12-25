@@ -4,7 +4,7 @@
 
 ```bash
 SKILL_DIR=$(cat .claude-audit/.skill-dir); [ -n "$SKILL_DIR" ] || { echo "ERROR: SKILL_DIR not resolved"; exit 1; }
-python3 "$SKILL_DIR/lib/run-scanners.py"
+python3 "$SKILL_DIR/lib/run-scanners.py"   # run it in the background: a scanner may take up to 20 minutes
 ```
 
 That one command replaces everything this phase used to ask you to do by hand:

@@ -30,13 +30,10 @@
 
 set -eu
 
-# Image tag is floating (`latest`) so it tracks the user's local
-# rebuild rather than a pinned release. The skill's VERSION lives in
-# skills/security-audit/VERSION; the image tag is a separate concern
-# (the user might rebuild after a wrapper-only fix without bumping
-# the skill version, or vice versa). --image overrides for users who
-# want explicit version-tracked tags.
-IMAGE_DEFAULT="localhost/claude-security-audit:latest"
+# The tag is the skill's version, so that an upgrade builds a new image with the
+# scanner versions and permissions this wrapper expects. --image overrides it.
+VERSION_FILE="$(cd "$(dirname "$0")/.." && pwd)/skills/security-audit/VERSION"
+IMAGE_DEFAULT="localhost/claude-security-audit:$(tr -d '[:space:]' < "$VERSION_FILE" 2>/dev/null || echo latest)"
 IMAGE="$IMAGE_DEFAULT"
 BUILD=0
 
@@ -190,6 +187,19 @@ echo
 
 mkdir -p "$ARTIFACT_DIR/current/phase-04-scanners"
 
+# The scanners must write as the owner of .claude-audit. Rootless runtimes map
+# the image's own user to an id that may not, so say who it is.
+WHO=""
+if [ "$(id -u)" -ne 0 ]; then
+  if [ "$(basename "$RUNTIME")" = "podman" ]; then
+    WHO="--userns=keep-id --user $(id -u):$(id -g)"
+  elif "$RUNTIME" info 2>/dev/null | grep -q '^ *rootless$'; then
+    WHO="--user 0:0"   # root in there is you out here, without any capability
+  else
+    WHO="--user $(id -u):$(id -g)"
+  fi
+fi
+
 "$RUNTIME" run \
   --rm \
   --security-opt=no-new-privileges \
@@ -201,6 +211,7 @@ mkdir -p "$ARTIFACT_DIR/current/phase-04-scanners"
   -v "$REPO_ROOT":/target:ro,Z \
   -v "$ARTIFACT_DIR":/target/.claude-audit:rw,Z \
   $RULES_MOUNT \
+  $WHO -e HOME=/home/audit \
   "$IMAGE" \
   /bin/bash -lc "$INNER"
 

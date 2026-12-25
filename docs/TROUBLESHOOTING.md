@@ -45,12 +45,8 @@ export PATH="$HOME/.local/bin:$PATH"   # add to ~/.bashrc / ~/.zshrc
 
 `install-scanners.sh` prefers `/usr/local/bin` if writable. On systems
 where it is owned by root (typical macOS + Linux), the script falls back
-to `~/.local/bin`. Either add that to `PATH` (see above) or re-run with
-`SUDO=sudo`:
-
-```bash
-SUDO=sudo scripts/install-scanners.sh
-```
+to `~/.local/bin`. Add that to `PATH` (see above), or choose a folder you own with
+`PREFIX=<folder> scripts/install-scanners.sh`.
 
 ### Trivy "failed to download vulnerability DB: context deadline exceeded"
 
@@ -103,12 +99,8 @@ framework identifier and we'll add the recipe.
 `--config auto` requires metrics to be ON (semgrep sends the detected
 languages to the registry to pick rules). The skill's default opts OUT
 of telemetry and uses explicit rulesets instead
-(`p/security-audit` + `p/owasp-top-ten` + `p/jwt`). If you want the
-broader `auto` set, set an env var before the skill runs:
-
-```bash
-export SEMGREP_SEND_METRICS=on
-```
+(`p/security-audit` + `p/owasp-top-ten` + `p/jwt`). To use other rules, point
+`AUDIT_SAST_RULES` at a folder of your own.
 
 ### OSV-scanner returns 0 findings on a repo with known CVEs
 

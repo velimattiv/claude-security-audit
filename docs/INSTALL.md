@@ -104,6 +104,10 @@ bash ~/Code/csa/scripts/run-audit-in-container.sh --build
 bash ~/Code/csa/scripts/run-audit-in-container.sh preflight
 ```
 
+The installed skill remembers the clone it came from and uses this wrapper for every
+scanner that is not on your `PATH`. If you move the clone, or installed with
+`--scope project`, set `AUDIT_SKILL_REPO=~/Code/csa`.
+
 The wrapper uses Podman (preferred, rootless) or Docker. Container
 hardening: `--cap-drop=ALL`, `--security-opt=no-new-privileges`,
 `--read-only` rootfs, non-root `audit` user. Target repo bind-mounted
@@ -123,16 +127,13 @@ bash ~/Code/csa/scripts/install-scanners.sh
 Several security tools with auto-updating detection databases on your
 laptop is invasive host state for a tool that may run once a week.
 **Don't half-install** — a partial host install (some scanners
-present, some missing) is worse than no install because the audit
-report won't tell you which scanner-corroborated categories silently
-skipped. If `install-scanners.sh --check` reports any scanner
+present, some missing) leaves holes. The report names the scanners that did not run. If `install-scanners.sh --check` reports any scanner
 missing, either fully fix the failure (e.g. `pipx` for semgrep) and
 re-run, or roll back the partial install and switch to one of the
 container patterns above.
 
 Without scanners at all, the skill runs in degraded mode — fewer
-corroborating sources, every finding drops to LIKELY/POSSIBLE
-confidence.
+corroborating sources, and known flaws in dependencies are not covered.
 
 ## Smoke test
 
@@ -185,14 +186,13 @@ on real projects, run the local E2E against a known-vulnerable
 fixture (OWASP Juice Shop):
 
 ```bash
-bash ~/Code/claude-security-audit/scripts/run-e2e-test.sh --harness copilot
+bash ~/Code/csa/scripts/run-e2e-test.sh --harness copilot
 ```
 
 Expected outcome:
 - ~30-60 min wall time
 - `PASS — all structural + fixture checks green`
 - 12/12 fixtures matched (8 hard + 4 soft)
-- 400+ findings across ~60 unique CWEs
 - Valid SARIF, baseline, report under `/tmp/e2e-target/.claude-audit/`
 
 The full reference run is documented at
@@ -257,14 +257,14 @@ full command surface.
 | `/security-audit scope: services/api` | Scope all phases to the path prefix. |
 | `/security-audit categories: crypto,mitm,secrets` | Run only the named deep-dive categories. |
 | `/security-audit mode: report` | Re-emit the report from existing `.claude-audit/current/` artifacts. |
-| `/security-audit top_n: 12` | Override the top-N partitions that get full-depth deep dives (default: 8). |
+| `/security-audit top_n: 12` | Limit the specialists to the 12 riskiest areas (default: all). Everything is read either way. |
 
 ## Updating
 
 To pull a newer version:
 
 ```bash
-cd ~/Code/claude-security-audit
+cd ~/Code/csa
 git fetch --tags
 git checkout v3.X.Y    # or `main` for unreleased
 bash scripts/install-skill.sh --harness claude   # or copilot
@@ -273,8 +273,9 @@ bash scripts/install-scanners.sh --upgrade       # replaces scanners older than 
 
 The previous version is kept in `skill-backups/`, beside the `skills/` folder.
 
-**From v2:** your baseline keeps working. The first `mode: update` compares with git
-because a v2 baseline holds no file hashes. The skill needs Python 3.11 or newer.
+**From v2:** your baseline keeps working, decisions and first-seen dates included. The
+first `mode: update` compares with git because a v2 baseline holds no file hashes. A full
+audit is the better start: v3 reads differently, so it finds things v2 did not. The skill needs Python 3.11 or newer.
 
 The skill writes `skill_version` into every artifact it produces, so
 old artifacts in `.claude-audit/baseline.json` remain readable across
@@ -317,8 +318,7 @@ Run `bash scripts/run-audit-in-container.sh --build` (Path B) or
 `bash scripts/install-scanners.sh` (Path A) to fix.
 
 **Path A install half-succeeded (some scanners present, some
-missing).** Don't run the audit in this state — the report won't
-tell you which categories ran fully. Either:
+missing).** The report names what did not run. To close the hole, either:
 1. Fix the underlying issue (e.g. install `pipx` if semgrep
    failed; verify network for binary fetch failures) and re-run
    `scripts/install-scanners.sh`, OR

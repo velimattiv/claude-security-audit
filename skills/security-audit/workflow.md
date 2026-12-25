@@ -156,7 +156,7 @@ The user may pass arguments after `/security-audit`:
 | `/security-audit categories: "crypto,mitm,secret_sprawl"` | Only the named categories. Saves no baseline. |
 | `/security-audit asvs: yes` | Also fill in the OWASP ASVS Level 2 checklist. |
 | `/security-audit mode: report` | Write the report again from the existing artifacts. |
-| `/security-audit top_n: 12` | How many areas get full depth (default 8). |
+| `/security-audit top_n: 12` | How many areas get full depth by specialists (default all). Everything is read either way. |
 | `/security-audit output: reports/sec` | Where to write the results. Default `docs/security-audit-output/`. See [lib/output-routing.md](lib/output-routing.md). |
 
 Canonical form is `key: value` separated by spaces. If the user's phrasing is
@@ -172,7 +172,9 @@ invocation = {
   "base":      None,       # git ref; needed for diff and fix-check
   "scope":     None,       # string | None
   "categories": None,      # list[str] | None
-  "top_n":     8,          # int; override for partition deep-dive cap
+  "top_n":     None,       # int | None; how many areas get specialists, None = all
+  "output":    None,       # str | None; see §3.5
+  "asvs":      False,      # True for a row per ASVS requirement
 }
 ```
 
@@ -276,17 +278,8 @@ After each phase produces its artifact, write a `phase-NN.done` marker into
 `.claude-audit/current/`. On resume, scan markers to determine the restart
 point.
 
-**At every phase boundary, run this verification block:**
-
-```bash
-# Replace NN with the just-completed phase number.
-test -f .claude-audit/current/phase-NN-*.json && \
-test -f .claude-audit/current/phase-NN.done && \
-echo "phase-NN: artifact + marker present" || \
-{ echo "phase-NN: MISSING artifact or marker — phase incomplete, do not advance"; exit 1; }
-```
-
-Treat any failure of this check as a hard stop. **Do not advance to
+**At every phase boundary, run the `Verify` block at the end of that phase's page.**
+Treat a failure as a hard stop. **Do not advance to
 phase N+1 without proof on disk that phase N produced what it owes.**
 This is the single most common way previous runs degraded into
 "report-only" output that broke the next audit.
@@ -389,12 +382,13 @@ phases 0 to 3 are done, go on with step 2 below. LARGE: go on as written here.
 
 Only when a baseline exists; otherwise say so and offer a full audit.
 
-1. Preflight and snapshot. Phase 0 only as far as the profile needs refreshing.
-   Copy nothing by hand: `partitions.json` comes from the baseline.
+1. Preflight and snapshot. `prepare.py --update` puts the profile and the routes of the
+   last audit back where it finds them, and says which it does not. Correct them where
+   the project changed. `partitions.json` comes from the baseline; do not write it.
 2. `baseline.py changes --mode update`. Exit 1 means it wants something first:
    new files that belong to no area (add them to `partitions.json`, run again),
    or a full audit. Tell the user why before starting a full audit instead.
-3. Refresh Phase 2's surface rows for changed route files. Run the scanners.
+3. Correct the rows of `phase-02-surface.json` for changed route files, and keep the others. Run the scanners.
 4. `project-rules.md`, then `plan-agents.py plan --mode update`, and go on as in
    full from step 6. No agents planned is a valid result: go to step 8.
 
@@ -451,7 +445,7 @@ not write findings for categories no agent reviewed.
   into your context. Its reply tells you what matters.
 - **When an agent fails or stops early,** `merge-findings.py` names the files
   that are missing or invalid. Send those back to the same agent once. If it
-  fails again, `--final` records a gap. An area nobody reviewed stays due and
+  fails again, or never comes back, `--final` records a gap. An area nobody reviewed stays due and
   the next update picks it up.
 
 ## 6. Reporting Checkpoints to the User

@@ -188,18 +188,22 @@ def units(path):
     return out
 
 
+NO_AREA = "(no area)"
+
+
 def chunks(P, areas, only=None, scope=""):
     """Files in groups one agent reads completely. Neighbours stay together, risky areas come first."""
     order = {p["id"]: i for i, p in enumerate(sorted(areas, key=risk_score, reverse=True))}
     rows = []
     for f in repo_files():
-        area = P.of(f)
-        if not area or area["id"] not in order or not reviewable(f) or only is not None and f not in only:
+        # a template or workflow no area claims is read all the same; for source files phase 1 stops
+        area = P.of(f) or (None if P.left_out(f) else {"id": NO_AREA})
+        if not area or area["id"] not in order and area["id"] != NO_AREA or not reviewable(f) or only is not None and f not in only:
             continue
         if scope and f != scope and not f.startswith(scope + "/"):
             continue
         rows.append({"file": f, "area": area["id"], "lines": count_lines(f), "units": units(f)})
-    rows.sort(key=lambda r: (order[r["area"]], os.path.dirname(r["file"]), r["file"]))
+    rows.sort(key=lambda r: (order.get(r["area"], len(order)), os.path.dirname(r["file"]), r["file"]))
     out, size, n = [], 0, 0
     for r in rows:
         if not out or size + r["lines"] > SMALL_LOC or n + len(r["units"]) > CHUNK_UNITS:
@@ -219,7 +223,7 @@ def readers(plan, P, areas, cats, only=None, scope="", sweep=True):
     text = (SKILL / "templates/reader.md").read_text(encoding="utf-8")
     everything = len(groups) == 1 and only is None and not scope
     for n, g in enumerate(groups, 1):
-        lines, names = sum(f["lines"] for f in g), sorted({f["area"] for f in g})
+        lines, names = sum(f["lines"] for f in g), sorted({f["area"] for f in g} - {NO_AREA})
         what = "Your files:\n" + "\n".join(f"- {f['file']}" for f in g)
         if everything:
             what = "Your files are the whole repository, settings, templates and dependency lists included. Start with these:\n" + what[12:]
@@ -301,7 +305,7 @@ def plan_full(plan, P, parts, cats, a, profile):
                  task=EXITS_TASK.format(skill=SKILL))
 
     if not a.categories:
-        readers(plan, P, parts, cats, scope=plan.doc.get("scope") or "")
+        readers(plan, P, P.rows, cats, scope=plan.doc.get("scope") or "")  # all of it: `top_n` limits the specialists only
     if not small or a.categories:
         # web pages, plugins and infrastructure are read above; only server code gets specialists
         extra = by["bundle"] if a.categories else []
@@ -335,13 +339,13 @@ def plan_update(plan, P, cats, a, profile):
     by = {}
     for f in ch["changed"] + ch["added"]:
         p = P.of(f)
-        if p and p.get("depth") != "inventory-only":
+        if p:
             by.setdefault(p["id"], []).append(f)
     for pid in ch.get("not_reviewed_last_time") or []:
         by.setdefault(pid, [])
     known = {k["partition"] for k in read_json(CUR / "known-findings.json", {"findings": []})["findings"]
              if k.get("recheck")}
-    for pid in known & {p["id"] for p in P.rows if p.get("depth") != "inventory-only"}:
+    for pid in known & set(P.ids()):
         by.setdefault(pid, [])
     rows = {p["id"]: p for p in P.rows}
     surf = {s.get("partition") for s in (read_json(CUR / "phase-02-surface.json", {}) or {}).get("surfaces") or []
@@ -352,6 +356,8 @@ def plan_update(plan, P, cats, a, profile):
         if p is None:
             print(f"warning: area {pid} no longer exists; its open findings need a home")
             continue
+        if p.get("depth") == "inventory-only" and pid not in known:
+            continue  # the plain reader takes its changed files
         kind, _ = guess_review(p, {x: 1 for x in surf})
         role = "deep"  # the stronger model checks the result afterwards
         whole = pid in (ch.get("not_reviewed_last_time") or [])
@@ -370,9 +376,9 @@ def plan_update(plan, P, cats, a, profile):
         ids = [p["id"] for p, _ in group]
         plan.add("upd-" + ids[0] + (f"-and-{len(ids) - 1}-more" if len(ids) > 1 else ""), "deep-dive", "deep", ids, cats,
                  task=focus([p for p, _ in group]), files=[f for _, fs in group for f in fs])
-    new = {f for fs in by.values() for f in fs}
+    new = {f for fs in by.values() for f in fs} | {f for f in ch["changed"] + ch["added"] if P.of(f) is None and reviewable(f) and not P.left_out(f)}
     if new:  # a second reading that does not know what the first is looking for
-        readers(plan, P, [p for p in P.rows if p["id"] in by], cats, only=new, sweep=False)
+        readers(plan, P, P.rows, cats, only=new, sweep=False)
     if ch.get("shared_controls"):
         areas = sorted({a for s in ch["shared_controls"] for a in s["used_by"]} & set(rows)) or P.ids()[:1]
         plan.add("shared-controls", "deep-dive", "critical", areas, [c for c in cats if c in ("auth", "idor", "token_scope",
@@ -529,7 +535,7 @@ def risky_units(P, scope="", only=None):
     """The functions worth the stronger model, best first, and how many did not fit."""
     keys = {k["path"] for k in (read_json(AUDIT / "cache/keystone-files.json", {}) or {}).get("keystone_files") or []}
     todo = []
-    for g in chunks(P, [p for p in P.rows if p.get("depth") != "inventory-only"], only, scope):
+    for g in chunks(P, P.rows, only, scope):
         for f in g:
             text = Path(f["file"]).read_text(encoding="utf-8", errors="replace").splitlines()
             starts = [n for n, _ in f["units"]] + [len(text) + 1]

@@ -1534,16 +1534,141 @@ class Benchmark(Case):
 
 
 class Inventory(Case):
+    ROUTE = """export async function GET(req) {{
+  const rows{0} = await prisma.invoice.findMany({{ where: {{ year: 2026 }} }})
+  return Response.json(rows{0})
+}}
+"""
+
+    def lists(self, *sizes):
+        for n, size in enumerate(sizes):
+            d = Path(f"app/api/list{n}")
+            d.mkdir()
+            (d / "route.ts").write_text("".join(self.ROUTE.format(k) for k in range(size)))
+
     def test_split_and_join(self):
+        self.lists(1)
+        Path("app/api/reset.ts").write_text("export function reset(req, res, token) {\n  res.redirect('/reset?token=' + token)\n}\n")
         self.prepare()
         out = py("inventory.py", "split")
-        self.assertIn("list queries:", out)
+        asked = load("lists-in-1.json")
+        self.assertEqual([x["handler_file"] for x in asked if "list0" in x["handler_file"]], ["app/api/list0/route.ts"])
+        self.assertNotIn("data exits: 0", out)
         py("plan-agents.py", "plan")
+        row = {"id": "app:col:0001", "partition": "web-api", "surface_id": "s1", "handler_file": "app/api/list0/route.ts", "handler_line": 2,
+               "method": "GET", "path": "/api/list0", "entity": "invoice", "row_scope": "unscoped", "auth_required": True}
         for f in CUR.glob("lists-in-*.json"):
-            f.with_name(f.name.replace("-in-", "-out-")).write_text('{"collections": [], "dismissed": []}')
-        py("inventory.py", "join")
-        self.assertTrue((CUR / "leads.json").exists())
-        self.assertTrue((CUR / "phase-02-collections.json").exists())
+            f.with_name(f.name.replace("-in-", "-out-")).write_text(json.dumps({"collections": [row], "dismissed": []}))
+        out = py("inventory.py", "join")
+        self.assertEqual([r["handler_file"] for r in load("phase-02-collections.json")["collections"]], ["app/api/list0/route.ts"])
+        self.assertIn("1 lists", out)
+        self.assertTrue(any("data-exit" in g["what"] for g in load("inventory-gaps.json")))  # that agent wrote nothing
+
+    def test_candidates_are_shared_out_evenly(self):
+        self.lists(150, 20, 60, 60)
+        self.prepare()
+        py("inventory.py", "split")
+        sizes = [sum(len(x["candidates"]) for x in json.loads(f.read_text())) for f in sorted(CUR.glob("lists-in-*.json"))]
+        self.assertGreaterEqual(sum(sizes), 290)
+        self.assertLessEqual(max(sizes), 130)
+        self.assertGreater(min(sizes), 0)
+
+
+class Large(Case):
+    def test_everything_is_read_whatever_the_limit_and_the_areas(self):
+        Path("mails").mkdir()
+        Path("mails/welcome.html").write_text("<p>{{ name|safe }}</p>\n")
+        self.prepare()
+        doc = load("partitions.json")
+        doc["partitions"][1]["depth"] = "inventory-only"
+        (CUR / "partitions.json").write_text(json.dumps(doc))
+        py("plan-agents.py", "plan")
+        told = "".join(f.read_text() for f in (CUR / "prompts").glob("read-*.md"))
+        for f in ("worker/job.ts", "mails/welcome.html", "app/api/admin.ts"):
+            self.assertIn(f, told)
+        self.assertFalse([a["id"] for a in load("agent-plan.json")["agents"] if "worker" in a["areas"] and a["categories"]
+                          and a["stage"] == "deep-dive" and not a["id"].startswith(("read", "sweep"))])
+
+    def test_a_changed_file_outside_every_area_is_read_in_an_update(self):
+        Path("mails").mkdir()
+        Path("mails/welcome.html").write_text("<p>{{ name }}</p>\n")
+        self.full()
+        self.commit()
+        Path("mails/welcome.html").write_text("<p>{{ name|safe }}</p>\n")
+        self.update()
+        self.assertIn("mails/welcome.html", "".join(f.read_text() for f in (CUR / "prompts").glob("read-*.md")))
+
+    def v2(self, shape):
+        self.full([self.IDOR()], [self.YES])
+        self.commit()
+        f = Path(".claude-audit/baseline.json")
+        b = json.loads(f.read_text())
+        b["skill_version"] = "2.6.1"
+        b.pop("files")
+        rows = [{k: p[k] for k in ("id", "path", "risk_score", "depth")} for p in b["partition_manifest"]]
+        b["partition_manifest"] = {"partitions": rows} if shape == "object" else rows
+        f.write_text(json.dumps(b))
+        with open("app/api/invoices.ts", "a") as h:
+            h.write("// more\n")
+
+    def test_update_from_a_v2_baseline(self):
+        for shape in ("list", "object"):
+            with self.subTest(shape=shape):
+                self.tearDown()
+                self.setUp()
+                self.v2(shape)
+                keep = {n: (CUR / n).read_text() for n in ("phase-00-profile.json", "project-rules.md", "phase-02-surface.json")}
+                shutil.rmtree(CUR)
+                CUR.mkdir()
+                for n, text in keep.items():
+                    (CUR / n).write_text(text)
+                py("baseline.py", "snapshot")
+                py("baseline.py", "changes", "--mode", "update")
+                self.assertEqual(load("partitions.json")["partitions"][0]["paths_included"], ["app/**"])
+                self.assertIn("upd-web-api", py("plan-agents.py", "plan", "--mode", "update"))
+
+    def test_a_small_update_from_v2_and_one_without_areas(self):
+        for gone in (False, True):
+            with self.subTest(gone=gone):
+                self.tearDown()
+                self.setUp()
+                self.v2("list")
+                if gone:
+                    f = Path(".claude-audit/baseline.json")
+                    b = json.loads(f.read_text())
+                    b["partition_manifest"] = []
+                    f.write_text(json.dumps(b))
+                shutil.rmtree(CUR)
+                CUR.mkdir()
+                self.assertIn("SMALL", py("prepare.py", "--update"))
+                py("baseline.py", "snapshot")
+                py("baseline.py", "changes", "--mode", "update")
+                self.assertEqual(len(load("partitions.json")["partitions"]), 1 if gone else 3)
+
+    def test_a_large_update_gets_profile_and_routes_back(self):
+        Path("app/big.ts").write_text("const a = 1\n" * 12100)
+        self.prepare()
+        old = Path(".claude-audit/history/2026-12-01T00:00:00Z")
+        old.parent.mkdir()
+        shutil.move(str(CUR), old)
+        CUR.mkdir()
+        self.assertIn("LARGE", py("prepare.py", "--update"))
+        self.assertTrue(load("phase-02-surface.json")["surfaces"])
+        self.assertTrue(load("phase-00-profile.json")["audit_id"])
+
+    def test_a_diff_does_not_blame_the_change_for_old_findings(self):
+        self.full([self.IDOR()], [self.YES])
+        self.commit()
+        sh("git", "checkout", "-qb", "docs")
+        Path("README.md").write_text("hello\n")
+        self.commit()
+        self.update("diff", "--base", "main")
+        self.agents()
+        py("merge-findings.py", "--final")
+        out = py("finish-audit.py", "--fail-on", "HIGH")
+        self.assertIn("0 critical or high today", out)
+        self.assertEqual(load("findings.json")["findings"], [])
+        self.assertEqual(load("findings.sarif")["runs"][0]["results"], [])
 
 
 class Scanners(Case):
@@ -1590,6 +1715,18 @@ class Scanners(Case):
 
 class Wrapper(Case):
     tools = Scanners.tools
+
+    def test_an_installed_skill_finds_the_wrapper_of_its_clone(self):
+        home = self.dir / "home"
+        home.mkdir()
+        clone = LIB.parents[2]
+        sh("bash", clone / "scripts/install-skill.sh", "--harness", "claude", env={**os.environ, "HOME": str(home)})
+        lib = home / ".claude/skills/security-audit/lib"
+        env = {**self.tools(docker="exit 1"), "HOME": str(home)}
+        env.pop("AUDIT_SKILL_REPO", None)
+        out = sh(sys.executable, "-B", "-c", "import importlib.util, sys; s = importlib.util.spec_from_file_location('r', sys.argv[1]); "
+                 "m = importlib.util.module_from_spec(s); s.loader.exec_module(m); print(m.find_wrapper())", lib / "run-scanners.py", env=env)
+        self.assertEqual(Path(out.strip()), clone / "scripts/run-audit-in-container.sh")
 
     def test_never_runs_a_script_from_the_audited_repository(self):
         CUR.mkdir(parents=True)

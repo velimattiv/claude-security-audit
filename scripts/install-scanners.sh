@@ -205,8 +205,12 @@ check_only() {
       printf "  [OK]      %-14s (%s)\n" "$tool" "$(command -v "$tool")"
     else
       printf "  [MISSING] %-14s\n" "$tool"
+      [ -x "$(resolve_prefix)/$tool" ] && unreachable=1
     fi
   done
+  if [ "${unreachable:-0}" -eq 1 ]; then
+    echo "  Installed in $(resolve_prefix), which is not on your PATH. Run: export PATH=\"$(resolve_prefix):\$PATH\""
+  fi
   echo
   printf "Optional:\n"
   for tool in $OPTIONAL_TOOLS; do

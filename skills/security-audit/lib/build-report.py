@@ -356,6 +356,9 @@ def main():
     plan = read_json(CUR / "agent-plan.json", {"mode": "full", "agents": []})
     b = route(rows)
     live = report(b, plan)
+    if plan.get("mode") in ("diff", "fix-check"):  # the files for machines blame a change for what it did only, like the report
+        for k in ("judgement", "scanner", "protected", "open_questions"):
+            b[k] = [r for r in b[k] if r.get("run_status") in ("new", "reopened")]
     fixlist(b, plan)
     n = sarif(b)
     roots = read_json(CUR / "findings.json")["root_causes"]

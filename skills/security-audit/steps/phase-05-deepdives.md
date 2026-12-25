@@ -514,7 +514,7 @@ is in the JSONL files; Phase 7 synthesis is the user-facing consolidation.
 Before declaring this phase complete and proceeding, run:
 
 ```bash
-test -f .claude-audit/current/phase-05-*.jsonl # (at least one per non-gated category) \
+ls .claude-audit/current/phase-05-*.jsonl >/dev/null \
   && test -f .claude-audit/current/phase-05.done \
   && echo "phase-05 verified" \
   || { echo "phase-05 INCOMPLETE — re-write artifact + .done marker before proceeding" >&2; exit 1; }

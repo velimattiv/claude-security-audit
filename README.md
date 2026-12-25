@@ -268,6 +268,10 @@ scripts/run-audit-in-container.sh preflight    # verify
 scripts/run-audit-in-container.sh scan semgrep # per-scanner runs
 ```
 
+An audit does this by itself: the installed skill remembers its clone, and runs every
+scanner that is not on your `PATH` in the container. If you move the clone, set
+`AUDIT_SKILL_REPO`.
+
 The wrapper uses Podman (preferred, rootless) or Docker. Container
 hardening: `--cap-drop=ALL`, `--security-opt=no-new-privileges`,
 `--read-only` rootfs, non-root `audit` user. Target repo bind-mounted
@@ -327,7 +331,7 @@ In Claude Code, invoke directly. In Copilot CLI, prefix the same form with
 /security-audit scope: "services/api"             # narrow to a path
 /security-audit categories: "crypto,mitm,secrets" # run only named deep-dives
 /security-audit mode: report                      # re-emit from artifacts
-/security-audit top_n: 12                         # override partition cap
+/security-audit top_n: 12                         # specialists for the 12 riskiest areas only
 ```
 
 After a Copilot install, run `/skills reload` in an existing session and

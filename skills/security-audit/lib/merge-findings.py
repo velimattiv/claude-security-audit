@@ -185,7 +185,7 @@ class Merge:
             self.gap(f"area {area}", f"nobody finished: {', '.join(sorted(cats))}", [area])
         for p in read_json(CUR / "partitions.json", {"partitions": []})["partitions"]:
             if p.get("depth") == "inventory-only":
-                self.gap(f"area {p['id']}", "listed only, not reviewed in depth")
+                self.gap(f"area {p['id']}", "read like the rest, but no specialists went through it")
 
     # --- read -------------------------------------------------------------
     def load(self):

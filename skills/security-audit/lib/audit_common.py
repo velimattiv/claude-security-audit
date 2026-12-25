@@ -179,6 +179,11 @@ class Partitions:
                 if any(r.match(path) for r in inc) and not any(r.match(path) for r in exc)]
         return max(hits, key=risk_score) if hits else None
 
+    def left_out(self, path):
+        """Somebody decided that this file is not part of any area."""
+        path = norm_path(path)
+        return any(r.match(path) for _, _, exc in self._rx for r in exc)
+
     def ids(self):
         return [p["id"] for p in self.rows]
 
