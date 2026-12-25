@@ -769,6 +769,57 @@ class Slim(Case):
         py("merge-findings.py", "--final")
         self.assertIn("start these", py("plan-agents.py", "prove"))  # an answer that says nothing leaves it unchecked
 
+    def test_a_change_that_exposes_a_known_flaw_from_another_file(self):
+        for checked in (True, False):
+            with self.subTest(checked=checked):
+                self.tearDown()
+                self.setUp()
+                self.sorted_run({**self.CAUSE, "today": "low", "without_guardrail": "high", "ids": ["read-1:0001", "read-1:0002"]}, self.SMALLER)
+                if checked:
+                    py("plan-agents.py", "prove")
+                    self.verdicts(*({"id": f"read-1:000{n}", "attacked": "confirmed", "proposed_severity": "LOW", "why": "needs a login"}
+                                    for n in (1, 2)), self.rated("low"))
+                py("merge-findings.py")
+                py("finish-audit.py")
+                self.commit()
+                sh("git", "checkout", "-qb", "x")
+                Path("app/lib/session.ts").write_text("export function requireUser(req) {\n  return true\n}\n")
+                self.commit()
+                shutil.rmtree(CUR)
+                CUR.mkdir()
+                (CUR / "phase-00-profile.json").write_text(json.dumps({"audit_id": "d", "llm_usage": {}}))
+                (CUR / "project-rules.md").write_text("x")
+                py("baseline.py", "snapshot")
+                py("baseline.py", "changes", "--mode", "diff", "--base", "main")
+                py("plan-agents.py", "plan", "--mode", "diff")
+                self.agents()
+                (CUR / "phase-05-injection-app.diff.jsonl").write_text(
+                    json.dumps(finding("app", "injection", 1, "worker/job.ts", 2, "CRITICAL", "CWE-78", title=self.RAW["title"])) + "\n")
+                py("merge-findings.py", "--final")
+                self.assertIn("start these", py("plan-agents.py", "prove"))
+                py("finish-audit.py", "--fail-on", "HIGH", code=1)
+
+    def test_a_finding_that_moves_does_not_lower_its_old_root_cause(self):
+        self.sorted_run({**self.CAUSE, "today": "high", "ids": ["read-1:0001", "read-1:0002"]}, self.SMALLER)
+        py("finish-audit.py")
+        rid = next(x["id"] for x in load("root-causes.json") if x["title"] == self.CAUSE["title"])
+        self.next_update(*({"id": f"read-1:000{n}", "status": "open"} for n in range(1, 5)))
+        self.read({**self.RAW, "severity": "CRITICAL"})
+        self.agents()
+        py("merge-findings.py", "--final")
+        self.assertEqual({x["id"]: x["today"] for x in load("root-causes.json")}[rid], "high")
+
+    def test_a_root_cause_without_findings_can_be_used_again(self):
+        self.sorted_run({**self.CAUSE, "today": "low", "without_guardrail": "low", "ids": ["read-1:0001"]},
+                        {**self.SMALLER, "ids": ["read-1:0002", "read-1:0003", "read-1:0004"]})
+        py("finish-audit.py")
+        self.next_update(*({"id": f"read-1:000{n}", "status": "open"} for n in range(1, 5)))
+        self.read({**self.RAW, "severity": "CRITICAL"})
+        self.agents()
+        py("merge-findings.py", "--final")
+        py("plan-agents.py", "group")
+        self.assertIn(self.CAUSE["title"], [x["title"] for x in load("group-in-1.json")["root_causes"]])
+
     def test_a_diff_proves_only_what_the_change_did(self):
         self.sorted_run(self.CAUSE, {**self.SMALLER, "ids": ["read-1:0002", "read-1:0003", "read-1:0004"]})
         py("finish-audit.py")

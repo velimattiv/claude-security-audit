@@ -601,7 +601,7 @@ def group(plan):
     rows = open_rows()
     roots = [{**{k: x.get(k) for k in ("id", "title", "today", "without_guardrail")},
               "findings": [{k: r.get(k) for k in ("severity", "file", "line", "title")} for r in rows if r.get("root_cause") == x["id"]][:12]}
-             for x in read_json(CUR / "root-causes.json", []) if not x.get("auto")]
+             for x in [*read_json(CUR / "root-causes.json", []), *read_json(CUR / "root-causes-idle.json", [])] if not x.get("auto")]
     have, given = {x["id"] for x in roots}, handed_out("group-in-*.json")
     todo = [r for r in rows if r.get("root_cause") not in have
             and not given & {r["id"], *(r.get("aliases") or [])}]

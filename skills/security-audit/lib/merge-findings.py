@@ -511,7 +511,7 @@ class Merge:
                 said_now, lost = cur["severity"], f.get("protected_by") and not cur.get("protected_by")
                 higher, was_checked = RANK[said_now] > RANK[sev], f.get("attacked") in ("confirmed", "partial")
                 keep = accepted and unchanged  # a decision stands until its code changes
-                if was_checked and not cur.get("attacked") and (keep or not lost and (not higher or same_file(base, f))):
+                if was_checked and not cur.get("attacked") and (keep or not lost and (not higher or same_file(base, f) and not diff)):
                     cur.update(attacked=f["attacked"], severity=sev)  # the check still holds, and so does its rating
                     if f.get("confidence") == "POSSIBLE":
                         cur["confidence"] = "POSSIBLE"
@@ -520,8 +520,8 @@ class Merge:
                                  f"{cur['file']} has not changed. Look at it if a control in another file has")
                 if cur.get("attacked") or keep or not (higher or lost):
                     cur.setdefault("root_cause", f.get("root_cause"))
-                elif diff and higher and not same_file(base, f):
-                    worsened = True  # this change did it
+                elif diff and higher:
+                    worsened = True  # by this change, maybe from another file: the prover decides
                 # otherwise it can be worse than it was: it is sorted again, by an agent that reads the code, and proved if serious
                 if not cur.get("root_cause"):
                     cur.pop("root_cause", None)
@@ -665,13 +665,14 @@ class Merge:
                 r["root_cause"] = rid
                 roots[rid] = {"id": rid, "title": r["title"], "today": "low" if is_protected(r) else sev, "without_guardrail": sev,
                               "attack": r["description"][:500], "fix": r.get("suggested_fix") or "", "order": 10 ** 6, "auto": True}
+        still = {r["fingerprint"] for r in live if r["run_status"] != "accepted"}  # moved to another cause is not gone
         for x in roots.values():
             mine = [r for r in live if r["root_cause"] == x["id"]]
             todo = [r for r in mine if r["run_status"] != "accepted"]
             if x.get("auto") or not mine:
                 continue
-            here, own = {r["fingerprint"] for r in todo}, [r for r in todo if r.get("own_rating")]
-            gone = [f for f in base.get("findings_carryover") or [] if f.get("root_cause") == x["id"] and f.get("fingerprint") not in here
+            own = [r for r in todo if r.get("own_rating")]
+            gone = [f for f in base.get("findings_carryover") or [] if f.get("root_cause") == x["id"] and f.get("fingerprint") not in still
                     and not baseline.is_accepted(f)]
             refuted = [r for r in rows if r.get("root_cause") == x["id"] and r.get("attacked") == "refuted" and r["id"] in self.heard]
             told = answers.get(x["id"]) or []
@@ -695,6 +696,7 @@ class Merge:
         used = {r["root_cause"] for r in live}
         out = sorted((x for x in roots.values() if x["id"] in used),
                      key=lambda x: (SCALE.index(x["today"]), SCALE.index(x["without_guardrail"]), x["order"], x["id"]))
+        write_json(CUR / "root-causes-idle.json", [x for i, x in old.items() if i not in used])  # the sorting agent can use them again
         write_json(CUR / "root-causes.json", [{k: v for k, v in x.items() if k != "order"} for x in out])
         return out
 
